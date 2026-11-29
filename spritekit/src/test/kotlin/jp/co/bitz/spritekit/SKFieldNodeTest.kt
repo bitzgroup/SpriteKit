@@ -131,28 +131,60 @@ class SKFieldNodeTest {
         assertEquals(-62.5f, firstStepVelocity(fallingOff, 30f).x) // 2.5 / 0.2²
     }
 
-    @Test
-    fun `a drag field decelerates a moving body proportionally to its velocity`() {
-        val scene = SKScene(size = Vector2(100f, 100f))
+    /**
+     * The x and y velocity of a radius-[radius] body starting at [velocity], [distance] points from
+     * [field], after one 60 Hz frame (two substeps).
+     */
+    private fun dragged(
+        field: SKFieldNode,
+        velocity: Vector2,
+        radius: Float = 2f,
+        distance: Float = 30f,
+    ): Vector2 {
+        val scene = SKScene(size = Vector2(400f, 400f))
         scene.physicsWorld.gravity = Vector2.Zero
-        val field = SKFieldNode.dragField().apply { strength = 0.5f }
         scene.addChild(field)
-
-        val bodyNode =
-            SKNode().apply {
-                physicsBody =
-                    SKPhysicsBody.circleOfRadius(1f).apply {
-                        linearDamping = 0f
-                        velocity = Vector2(10f, 0f)
-                    }
+        val body =
+            SKPhysicsBody.circleOfRadius(radius).apply {
+                linearDamping = 0f
+                this.velocity = velocity
             }
-        scene.addChild(bodyNode)
+        scene.addChild(
+            SKNode().apply {
+                position = Vector2(distance, 0f)
+                physicsBody = body
+            },
+        )
+        simulatePhysics(scene, (1.0 / 60).seconds)
+        return body.velocity
+    }
 
-        simulatePhysics(scene, 1.seconds)
+    private fun drag(strength: Float) = SKFieldNode.dragField().apply { this.strength = strength }
 
-        // Strength 0.5 takes off half the velocity a second, applied over 120 substeps:
-        // 10 × (1 − 0.5/120)^120.
-        assertEquals(6.0590f, bodyNode.physicsBody!!.velocity.x, 1e-3f)
+    // Expected values are Apple's (tic-tac-toe's SKFieldParityTests), within a point per second.
+
+    @Test
+    fun `a drag field pushes with the square of the speed and slows a lighter body more`() {
+        assertEquals(250.86f, dragged(drag(0.003f), Vector2(300f, 0f)).x, 0.1f)
+        assertEquals(292.92f, dragged(drag(0.01f), Vector2(300f, 0f), radius = 10f).x, 0.1f)
+    }
+
+    @Test
+    fun `a drag field pushes against the whole velocity`() {
+        val slowed = dragged(drag(0.003f), Vector2(300f, 300f))
+        assertEquals(233.04f, slowed.x, 0.1f)
+        assertEquals(233.04f, slowed.y, 0.1f)
+    }
+
+    @Test
+    fun `a drag field weakens with falloff`() {
+        val field = drag(0.003f).apply { falloff = 2f }
+        assertEquals(286.97f, dragged(field, Vector2(300f, 0f), distance = 300f).x, 0.2f)
+    }
+
+    @Test
+    fun `too strong a drag overshoots and speeds the body up`() {
+        assertEquals(2929.97f, dragged(drag(0.1f), Vector2(300f, 0f)).x, 1f)
     }
 
     @Test

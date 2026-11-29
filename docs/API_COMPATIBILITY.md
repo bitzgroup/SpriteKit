@@ -626,9 +626,16 @@ categories recur throughout and are called out once here rather than per item:
   started at 0, linear fields ignored it and normalized their vector, and `minimumRadius` started
   at 0. `SKEmitterNode` particles respond to fields through the same formula; that particles share
   it with physics bodies hasn't been recorded on Apple separately.
-- **`dragField` is a plain `−strength × velocity` drag.** Apple's slows a body non-linearly and,
-  from a strength of about 0.1, sends it to the 36000 points/s speed cap instead; that isn't
-  mirrored (`docs/PARITY_GAP_PLAN.md` P7).
+- **`dragField` slows physics bodies as Apple's does** (since 0.5.0, recorded on iOS/tvOS
+  simulators): a force of `strength` newtons per (meter per second) squared against the body's
+  velocity, so it grows with the square of the speed and slows a lighter body more, weakened by
+  `falloff` like the gravity fields. It's integrated explicitly each 1/120-second substep, so too
+  strong a drag for the body's mass and speed overshoots, reversing the body faster each substep
+  until it reaches the 36000 points/s speed cap, just as Apple's does (a radius-2 body at 300
+  points/s already does from a strength of about 0.07). Before that, the drag was a plain
+  `−strength × velocity` acceleration that ignored mass and `falloff`. `SKEmitterNode` particles,
+  which have no mass, still slow by `strength × velocity`; Apple's drag on particles hasn't been
+  recorded.
 - **`physicsBodyOutline(node)` is an addition with no Apple counterpart.** Apple keeps physics-body
   shapes private and reads them only for GameplayKit's `SKNode.obstacles(fromNodePhysicsBodies:)`.
   This top-level function returns the same outline in scene space, so
