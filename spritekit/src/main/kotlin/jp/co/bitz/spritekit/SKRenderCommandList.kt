@@ -76,6 +76,27 @@ internal fun buildRenderCommands(
 ): List<SKRenderCommand> = SKRenderCommandCollector(scene.camera ?: scene, pixelSize).collect(scene)
 
 /**
+ * The [SKRenderCommand]s that draw [node] and its descendants on their own, in the space of
+ * [node]'s parent (its own space if it has none), the space its
+ * [SKNode.calculateAccumulatedFrame] is in — what [SKView.texture] renders. [node]'s own transform,
+ * alpha and visibility apply; its ancestors' don't.
+ */
+internal fun buildSubtreeRenderCommands(
+    node: SKNode,
+    pixelSize: Float = 0f,
+): List<SKRenderCommand> {
+    val commands = SKRenderCommandCollector(node.parent ?: node, pixelSize).collect(node)
+    if (node.parent != null) return commands
+    // Without a parent, the walk drew in the node's own space; its frame applies its transform.
+    return commands.map { command ->
+        command.copy(
+            vertices = command.vertices.map { it.copy(position = node.localToParent(it.position)) },
+            clipRect = command.clipRect?.let { boundingRectOf(corners(it).map(node::localToParent)) },
+        )
+    }
+}
+
+/**
  * Everything a leaf node needs to build its [SKRenderCommand]: where it's drawn relative to,
  * any inherited crop, and [zPosition] — this node's *effective* z-position (its own
  * [SKNode.zPosition] plus every ancestor's), used as the sort key instead of the node's own raw
@@ -93,7 +114,7 @@ private class RenderContext(
 )
 
 /**
- * Walks a scene's tree, collecting [SKRenderCommand]s. Holds the mutable state the walk needs
+ * Walks a scene's tree (or one subtree), collecting [SKRenderCommand]s. Holds the mutable state the walk needs
  * (the output list, a tree-order counter).
  */
 private class SKRenderCommandCollector(
@@ -115,10 +136,10 @@ private class SKRenderCommandCollector(
      */
     private val emittersBySpace = IdentityHashMap<SKNode, MutableList<SKEmitterNode>>()
 
-    fun collect(scene: SKScene): List<SKRenderCommand> {
-        collectTargetedEmitters(scene)
+    fun collect(root: SKNode): List<SKRenderCommand> {
+        collectTargetedEmitters(root)
         visit(
-            scene,
+            root,
             inheritedAlpha = 1f,
             inheritedHidden = false,
             inheritedClip = null,
@@ -570,4 +591,21 @@ internal fun tintedVertexColor(
     val b = 1f + (blueOf(colorInt) - 1f) * blend
     val tint = if (tintsAlpha) 1f + (alphaOf(colorInt) - 1f) * blend else 1f
     return SKVertexColor(r, g, b, alpha * tint)
+}
+
+/**
+ * The area [SKView.texture] renders for [node] without a crop, in [node]'s parent's space: an
+ * [SKScene]'s whole [SKScene.size] around its [SKScene.anchorPoint], any other node's
+ * [SKNode.calculateAccumulatedFrame]. `null` when that has no area.
+ */
+internal fun textureArea(node: SKNode): Rect? {
+    val area =
+        if (node is SKScene) {
+            val left = -node.anchorPoint.x * node.size.x
+            val bottom = -node.anchorPoint.y * node.size.y
+            Rect(left, bottom, left + node.size.x, bottom + node.size.y)
+        } else {
+            node.calculateAccumulatedFrame()
+        }
+    return area.takeIf { it.width > 0f && it.height > 0f }
 }
