@@ -40,9 +40,10 @@ internal class SKShaderGpuState {
  * fragment shader against the same varyings/uniforms it already provides:
  * ```glsl
  * varying vec2 v_TexCoord;      // the node's texture coordinate
- * varying vec4 v_Color;         // the node's accumulated tint/alpha
+ * varying vec4 v_Color;         // the node's accumulated tint/alpha, premultiplied
  * uniform sampler2D u_Texture;  // the node's own texture (a 1x1 opaque white if it has none)
  * ```
+ * The texture is premultiplied too, and so is the color the shader writes, as on Apple.
  * plus every [SKUniform] in [uniforms], each bound under its own [SKUniform.name] — a
  * [SKUniformValue.TextureValue] is bound to its own texture unit (`u_Texture` always keeps unit
  * `0`). Only [SKSpriteNode] exposes a `shader` property in this port — Apple's
