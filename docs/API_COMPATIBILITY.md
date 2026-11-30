@@ -99,6 +99,21 @@ categories recur throughout and are called out once here rather than per item:
   "Phase 2 — Scene Graph Core" section for why). It's
   edge-based (`left`/`top`/`right`/`bottom`) rather than origin-plus-size, but exposes
   `width`/`height` so `frame.height` reads exactly as on Apple.
+- **`frame` and `calculateAccumulatedFrame()` apply a node's own position, scale and rotation
+  even when it has no parent**, as Apple's do (since 0.5.0, verified on iOS/tvOS simulators).
+  Before that, a parentless node's frame was in its own local space.
+- **`SKView.texture(node)` and `texture(node, crop)`** are Apple's `texture(from:)` and
+  `texture(from:crop:)` (since 0.5.0, recorded on iOS/tvOS simulators): the node and its
+  descendants are drawn into an offscreen framebuffer covering its accumulated frame (or `crop`,
+  in its parent's space), with its own transform and alpha but not its ancestors', and read back
+  into a new texture. A scene covers its whole size over its background color; a hidden node
+  gives a transparent texture; a node with nothing to cover gives `null`. Two differences:
+  - The texture has one texel per unit of the node's parent's space, so its `size()` (its pixel
+    size, as for any `SKTexture`) is the frame's size rounded up to whole units. Apple renders at
+    the screen's scale and reports the frame's exact size.
+  - It draws on the GPU, so it must be called on the render thread (scene code, or inside
+    `runOnGLThread`); elsewhere it throws `IllegalStateException`. On Apple, scene code and UI
+    code share the main thread.
 - **`SKScene.scaleMode` `.aspectFit`/`.aspectFill` always center the scaled scene within the
   view, independent of `anchorPoint`** — `anchorPoint` only changes which local coordinate a node
   must use to sit at a given point of that (fixed, centered) rect, never where the rect itself

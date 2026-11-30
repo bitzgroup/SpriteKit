@@ -217,16 +217,15 @@ public open class SKNode {
 
     /**
      * The bounding box containing this node's own content (none, for a plain [SKNode] — see
-     * [localBounds]) and all of its descendants'. Expressed in [parent]'s coordinate system, or —
-     * if this node has no parent — in its own local coordinate system, since there's no parent
-     * space to project into.
+     * [localBounds]) and all of its descendants'. Expressed in [parent]'s coordinate system: this
+     * node's position, scale and rotation apply even when it has no parent, as on Apple (verified
+     * on iOS/tvOS simulators).
      */
     public fun calculateAccumulatedFrame(): Rect {
         var bounds = localBounds
         for (child in mutableChildren) {
             bounds = bounds.union(child.calculateAccumulatedFrame())
         }
-        parent ?: return bounds
         return boundingRectOf(corners(bounds).map(::localToParent))
     }
 
@@ -234,14 +233,10 @@ public open class SKNode {
      * The bounding box of this node's own content (not its children's), in [parent]'s coordinate
      * system — Apple's `frame`. Accounts for this node's position, scale and rotation (a rotated
      * node's frame is the axis-aligned box around it). A plain [SKNode] has a zero-size frame at its
-     * [position]. Without a parent, it's expressed in the node's own local space, like
-     * [calculateAccumulatedFrame].
+     * [position]. Its transform applies even without a parent, like [calculateAccumulatedFrame].
      */
     public val frame: Rect
-        get() {
-            parent ?: return localBounds
-            return boundingRectOf(corners(localBounds).map(::localToParent))
-        }
+        get() = boundingRectOf(corners(localBounds).map(::localToParent))
 
     /**
      * Whether [point], in [parent]'s coordinate system, lies inside this node's

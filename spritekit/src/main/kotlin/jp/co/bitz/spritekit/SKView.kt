@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.ceil
 import kotlin.time.Duration
 
 /**
@@ -77,6 +78,10 @@ public class SKView
                 runOnGLThread { currentScene?.isPaused = value }
             }
         private val sceneRenderer = SKSceneRenderer()
+
+        /** The render thread, once its surface exists: the only thread [texture] can draw on. */
+        @Volatile
+        private var renderThread: Thread? = null
         private var viewWidth = 0
         private var viewHeight = 0
 
@@ -376,6 +381,54 @@ public class SKView
         ): Vector2 = scenePointToView(scene, point, width, height)
 
         /**
+         * Renders [node] and its descendants into a new texture — Apple's `texture(from:)`. The
+         * texture covers [node]'s [SKNode.calculateAccumulatedFrame], one texel per unit of its
+         * parent's coordinate space. As on Apple (recorded on iOS/tvOS simulators), [node]'s own
+         * position doesn't matter, but its rotation, scale and alpha apply, while its ancestors'
+         * transforms and alpha don't; a hidden [node] gives a transparent texture. An [SKScene]
+         * renders its whole [SKScene.size] over its [SKScene.backgroundColor]; any other node
+         * renders over transparency. Returns `null` when there's nothing to cover (a frame of zero
+         * width or height).
+         *
+         * Draws on the GPU, so call it on the render thread — from scene code such as
+         * [SKScene.update], or inside [runOnGLThread] — once the view's surface exists; it throws
+         * [IllegalStateException] elsewhere.
+         */
+        public fun texture(node: SKNode): SKTexture? = texture(node, crop = null)
+
+        /**
+         * Renders the part of [node] inside [crop] into a new texture — Apple's
+         * `texture(from:crop:)`. [crop] is in [node]'s parent's coordinate space (the space its
+         * [SKNode.calculateAccumulatedFrame] is in), ignoring any further ancestors, as on Apple;
+         * anything of [node] outside it is cut off, and the rest of [crop] is transparent. See
+         * [texture] for the rest.
+         */
+        public fun texture(
+            node: SKNode,
+            crop: Rect?,
+        ): SKTexture? {
+            check(Thread.currentThread() === renderThread) {
+                "SKView.texture must be called on the render thread (from scene code or runOnGLThread)"
+            }
+            val area = (crop ?: textureArea(node))?.takeIf { it.width > 0f && it.height > 0f } ?: return null
+            // Rounded up, but not for float error: a rotated 20-unit frame can measure 20.000002.
+            val pixelWidth = ceil(area.width - TEXTURE_SIZE_TOLERANCE).toInt().coerceAtLeast(1)
+            val pixelHeight = ceil(area.height - TEXTURE_SIZE_TOLERANCE).toInt().coerceAtLeast(1)
+            val bitmap =
+                sceneRenderer.drawToBitmap(
+                    commands = buildSubtreeRenderCommands(node, pixelSize = 1f),
+                    area = area,
+                    pixelWidth = pixelWidth,
+                    pixelHeight = pixelHeight,
+                    background = (node as? SKScene)?.backgroundColor,
+                    resourceRegistry = resourceRegistry,
+                    viewWidth = viewWidth,
+                    viewHeight = viewHeight,
+                )
+            return SKTexture(bitmap)
+        }
+
+        /**
          * Queues [block] to run on the render thread before the next frame. Fire-and-forget,
          * FIFO-ordered relative to other queued blocks. Safe to call from any thread, including
          * before the render thread has started.
@@ -645,6 +698,7 @@ public class SKView
                 gl: GL10,
                 config: EGLConfig,
             ) {
+                renderThread = Thread.currentThread()
                 clock.reset()
                 frameRateMeter.reset()
                 sceneRenderer.onSurfaceCreated()
@@ -711,3 +765,6 @@ public class SKView
             const val NANOS_PER_SECOND = 1_000_000_000.0
         }
     }
+
+/** How far past a whole number a texture's size can be before [SKView.texture] rounds it up. */
+private const val TEXTURE_SIZE_TOLERANCE = 1e-3f

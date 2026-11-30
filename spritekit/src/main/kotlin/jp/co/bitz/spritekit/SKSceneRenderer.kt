@@ -1,5 +1,7 @@
 package jp.co.bitz.spritekit
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.opengl.Matrix
@@ -169,6 +171,42 @@ internal class SKSceneRenderer {
             globalAlpha = 1f,
             outerClip = null,
         )
+    }
+
+    /**
+     * Draws [commands], whose vertices are in the same space as [area], into an offscreen
+     * framebuffer of [pixelWidth]x[pixelHeight] covering [area], over [background] (a transparent
+     * one when `null`), and reads it back as a premultiplied bitmap — [SKView.texture]. Leaves
+     * the default framebuffer bound and the viewport covering the whole [viewWidth]x[viewHeight]
+     * view.
+     */
+    @Suppress("LongParameterList")
+    fun drawToBitmap(
+        commands: List<SKRenderCommand>,
+        area: Rect,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        background: Int?,
+        resourceRegistry: SKResourceRegistry,
+        viewWidth: Int,
+        viewHeight: Int,
+    ): Bitmap {
+        val framebuffer = SKOffscreenFramebuffer(pixelWidth, pixelHeight)
+        try {
+            framebuffer.bind()
+            val clear = backgroundClearColor(background ?: Color.TRANSPARENT, allowsTransparency = true)
+            GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            // `top` is the rect's smaller y (see Rect): the bottom edge of the image.
+            val projection = SKSceneProjection(area.left, area.right, area.top, area.bottom)
+            Matrix.orthoM(mvpMatrix, 0, projection.left, projection.right, projection.bottom, projection.top, -1f, 1f)
+            val size = Vector2(pixelWidth.toFloat(), pixelHeight.toFloat())
+            drawCommands(commands, resourceRegistry, projection, Vector2.Zero, size, globalAlpha = 1f, outerClip = null)
+            return framebuffer.readBitmap()
+        } finally {
+            framebuffer.release()
+            GLES20.glViewport(0, 0, viewWidth, viewHeight)
+        }
     }
 
     @Suppress("LongParameterList")

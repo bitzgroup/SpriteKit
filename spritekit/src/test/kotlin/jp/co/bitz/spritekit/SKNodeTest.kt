@@ -330,12 +330,22 @@ class SKNodeTest {
     }
 
     @Test
-    fun `calculateAccumulatedFrame on a rootless node skips its own transform`() {
-        val node = FixedBoundsNode(Rect(-1f, -1f, 1f, 1f)).apply { position = Vector2(100f, 100f) }
+    fun `calculateAccumulatedFrame and frame on a rootless node apply its own transform`() {
+        // Apple: a parentless 40x20 node at (30, 40), rotated a quarter turn with xScale 1.5,
+        // has the accumulated frame (20, 10, 20, 60).
+        val node =
+            FixedBoundsNode(Rect(-20f, -10f, 20f, 10f)).apply {
+                position = Vector2(30f, 40f)
+                zRotation = (PI / 2).toFloat()
+                xScale = 1.5f
+            }
 
-        val frame = node.calculateAccumulatedFrame()
-
-        assertEquals(Rect(-1f, -1f, 1f, 1f), frame) // position not applied: no parent space to project into
+        for (frame in listOf(node.calculateAccumulatedFrame(), node.frame)) {
+            assertEquals(20f, frame.left, 1e-4f)
+            assertEquals(10f, frame.top, 1e-4f)
+            assertEquals(40f, frame.right, 1e-4f)
+            assertEquals(70f, frame.bottom, 1e-4f)
+        }
     }
 
     @Test
