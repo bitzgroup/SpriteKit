@@ -461,42 +461,25 @@ private fun appendCommand(
     command: SKRenderCommand,
     globalAlpha: Float,
 ) {
+    // Premultiplied, like the textures `GLUtils.texImage2D` uploads from Android's premultiplied
+    // bitmaps, so `texture * color` is the premultiplied color every blend mode composites.
     for (vertex in command.vertices) {
+        val alpha = command.color.a * vertex.alpha * globalAlpha
         buffer.put(vertex.position.x).put(vertex.position.y)
         buffer.put(vertex.u).put(vertex.v)
-        buffer.put(
-            command.color.r,
-        ).put(command.color.g).put(command.color.b).put(command.color.a * vertex.alpha * globalAlpha)
+        buffer.put(command.color.r * alpha).put(command.color.g * alpha).put(command.color.b * alpha).put(alpha)
     }
 }
 
 private fun applyBlendMode(blendMode: SKBlendMode) {
-    GLES20.glBlendEquation(
-        if (blendMode == SKBlendMode.Subtract) GLES20.GL_FUNC_REVERSE_SUBTRACT else GLES20.GL_FUNC_ADD,
+    val functions = blendFunctions(blendMode)
+    GLES20.glBlendEquation(functions.equation)
+    GLES20.glBlendFuncSeparate(
+        functions.sourceRgb,
+        functions.destinationRgb,
+        functions.sourceAlpha,
+        functions.destinationAlpha,
     )
-    if (blendMode == SKBlendMode.Alpha) {
-        // The alpha channel is blended separately ("over" in premultiplied form), so the frame's own
-        // alpha comes out right where content is drawn over a transparent background
-        // (`SKView.allowsTransparency`). Plain `glBlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)` would
-        // square a half-transparent node's alpha there. On an opaque frame the alpha is unused, so
-        // nothing visible changes for views without transparency.
-        GLES20.glBlendFuncSeparate(
-            GLES20.GL_SRC_ALPHA,
-            GLES20.GL_ONE_MINUS_SRC_ALPHA,
-            GLES20.GL_ONE,
-            GLES20.GL_ONE_MINUS_SRC_ALPHA,
-        )
-        return
-    }
-    val (src, dst) =
-        when (blendMode) {
-            SKBlendMode.Alpha -> GLES20.GL_SRC_ALPHA to GLES20.GL_ONE_MINUS_SRC_ALPHA
-            SKBlendMode.Add, SKBlendMode.Subtract -> GLES20.GL_SRC_ALPHA to GLES20.GL_ONE
-            SKBlendMode.Multiply -> GLES20.GL_DST_COLOR to GLES20.GL_ZERO
-            SKBlendMode.Screen -> GLES20.GL_ONE to GLES20.GL_ONE_MINUS_SRC_COLOR
-            SKBlendMode.Replace -> GLES20.GL_ONE to GLES20.GL_ZERO
-        }
-    GLES20.glBlendFunc(src, dst)
 }
 
 /** Looks up [program]'s attribute/uniform locations under the names both the default and every custom shader share. */

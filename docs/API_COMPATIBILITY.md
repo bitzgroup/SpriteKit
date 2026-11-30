@@ -269,23 +269,25 @@ categories recur throughout and are called out once here rather than per item:
   `SKSpriteNode(texture:)` sizes itself to that at construction, `SKEmitterNode.particleSize`
   defaults to `(0, 0)` meaning "use the texture's size", and `SKAction.animate`'s `resize: true`
   follows each frame's texture size.
-- **`SKBlendMode.multiplyX2`** is not implemented (Apple's other cases —
-  `.alpha`/`.add`/`.subtract`/`.multiply`/`.screen`/`.replace` — all are), a rarely-used blend mode
-  this library didn't prioritize. Blending is implemented via standard `glBlendFunc`/
-  `glBlendEquation` combinations — *contract-conformant, not bit-identical*, since Apple's own
-  blending isn't independently documented beyond its observable effect.
+- **Every `SKBlendMode` composites as Apple's does** (since 0.5.0, recorded on iOS/tvOS
+  simulators), `multiplyX2` and `multiplyAlpha` included. Like Apple, the renderer works in
+  premultiplied color: a node's color is premultiplied by its alpha, as Android's bitmaps (and so
+  its textures) already are, and each mode is one fixed blend of that color S over what's beneath
+  it, D: `alpha` is S + D·(1 − Sa), `add` S + D, `subtract` D − S·Sa, `multiply` S·D, `multiplyX2`
+  2·S·D, `screen` S + D·(1 − S), `replace` S and `multiplyAlpha` S·D + D·(1 − Sa). (Before 0.5.0,
+  a texture's partially transparent pixels were multiplied by their alpha twice and drew too
+  dark, `multiply`/`screen`/`replace`/`subtract` treated a translucent node's color differently
+  from Apple, and `multiplyX2`/`multiplyAlpha` were missing.)
 - **`SKSpriteNode.size` includes the node's scale, as Apple's does** (verified on iOS/tvOS
   simulators): it reads as the unscaled size times `|xScale|`/`|yScale|`, and assigning it stores
   the value divided by them (ignored on an axis whose scale is `0`). The constructor's `size` is
   the unscaled size. (Before 0.4.0, `size` ignored the scale.) `scale(to)` is Apple's
   `scale(to:)`.
-- **`SKSpriteNode.colorBlendFactor`** is applied as a CPU-computed-per-sprite vertex-color
-  multiplier (`mix(white, color, colorBlendFactor)`, scaled by the node's accumulated alpha) rather
-  than a per-pixel shader `mix` between the sampled texture color and `color` — a modulate
-  approximation of Apple's per-pixel blend, chosen because `color`/`colorBlendFactor` are per-node
-  scalars, not textures, so precomputing them once per sprite (rather than per-fragment) is both
-  simpler and cheaper. Reasonable for the common case; not pixel-identical to Apple's for textures
-  with partial transparency.
+- **`SKSpriteNode.colorBlendFactor` tints each pixel as Apple's does** (verified on iOS/tvOS
+  simulators, partially transparent textures included): a texel's unpremultiplied color and alpha
+  are multiplied by `mix(1, color, colorBlendFactor)`. Since that's the same for every pixel of a
+  node, the renderer computes it once per node as a vertex color rather than in the fragment
+  shader.
 
 ## Shapes & labels (`SKShapeNode`, `SKLabelNode`)
 
@@ -908,7 +910,8 @@ categories recur throughout and are called out once here rather than per item:
   snippet — since that snippet-injection system isn't publicly specified, this port compiles
   `source` whole, in place of the renderer's default fragment shader, against the same
   varyings/uniforms the default shader already exposes (`varying vec2 v_TexCoord`,
-  `varying vec4 v_Color`, `uniform sampler2D u_Texture`) plus every custom `SKUniform`.
+  `varying vec4 v_Color`, `uniform sampler2D u_Texture`) plus every custom `SKUniform`. Both the
+  texture and `v_Color` are premultiplied, and so is the color a shader writes, as on Apple.
 - **Only `SKSpriteNode.shader` exists** — Apple also exposes `shader` on `SKShapeNode`,
   `SKEmitterNode`, and `SKScene` (a whole-scene shader); none of those are ported yet, deferred
   along with the rest of the advanced shader system.

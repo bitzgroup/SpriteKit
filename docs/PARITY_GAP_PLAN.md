@@ -194,7 +194,7 @@ the whole group, so they are tracked as infrastructure rather than per-API work.
 | --- | --- | --- |
 | R1 | Offscreen framebuffer (render a subtree to a texture) | `SKView.texture(from:)`, true transition compositing (cross-fade of two live scenes, real flips/doors), `SKEffectNode.shouldRasterize`, a filter/shader pass on `SKEffectNode`/`SKScene`, `SKShapeNode.glowWidth` |
 | R2 | Stencil or alpha-mask clipping | `SKCropNode` per-pixel masking (currently bounding-box `glScissor`) |
-| R3 | Per-pixel colorize in the default fragment shader | Exact `colorBlendFactor` on partially transparent textures, `SKBlendMode.multiplyX2`/`multiplyAlpha` |
+| ~~R3~~ | ~~Per-pixel colorize in the default fragment shader~~ — **Done** without one, recorded on iOS/tvOS simulators (the sample app's `SKSpriteBlendParityTests`): Apple composites premultiplied colors, each blend mode one fixed blend, and its tint is the same multiply for every pixel, so a per-node vertex color gives it exactly. Moving the renderer to premultiplied color fixed partially transparent texels drawing too dark and four modes' handling of a translucent node, and added `multiplyX2`/`multiplyAlpha`. | ~~Exact `colorBlendFactor` on partially transparent textures, `SKBlendMode.multiplyX2`/`multiplyAlpha`~~ |
 | R4 | Shader on more node types + Apple's built-in symbols (`u_time`, `v_tex_coord`, `u_texture`, `SKDefaultShading()`) | `SKShapeNode.fillShader`/`strokeShader`, `SKEmitterNode.shader`, `SKScene.shader`, ported shader source working unchanged |
 
 ## 4. Proposed work order
