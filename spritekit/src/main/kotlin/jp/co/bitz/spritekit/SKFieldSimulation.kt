@@ -56,7 +56,13 @@ internal fun applyFieldForces(
         val worldPosition = entry.node.convertTo(Vector2.Zero, scene)
         for ((field, fieldWorldPosition) in forceFields) {
             if (!fieldAffects(field, entry.body.fieldBitMask)) continue
-            entry.body.velocity += fieldAcceleration(field, fieldWorldPosition, worldPosition, entry.body.velocity) * dt
+            val acceleration =
+                if (field.kind == SKFieldKind.Drag) {
+                    bodyDragAcceleration(field, fieldWorldPosition, worldPosition, entry.body)
+                } else {
+                    fieldAcceleration(field, fieldWorldPosition, worldPosition, entry.body.velocity)
+                }
+            entry.body.velocity += acceleration * dt
         }
         for ((field, _) in velocityFields) {
             if (!fieldAffects(field, entry.body.fieldBitMask)) continue
@@ -66,11 +72,33 @@ internal fun applyFieldForces(
 }
 
 /**
+ * A drag field's slowing of [body], as Apple's (recorded on iOS/tvOS simulators): a force of
+ * `strength` newtons per (meter per second) squared against the body's velocity, so it grows with
+ * the square of the speed and slows a lighter body more, weakened by [falloffScale] with distance
+ * from the field node. Integrated explicitly each substep like any force, a strong enough drag
+ * overshoots and reverses the body faster each substep until it reaches the speed cap, as on
+ * Apple.
+ */
+private fun bodyDragAcceleration(
+    field: SKFieldNode,
+    fieldWorldPosition: Vector2,
+    worldPosition: Vector2,
+    body: SKPhysicsBody,
+): Vector2 {
+    val strength = field.strength * falloffScale(field, (fieldWorldPosition - worldPosition).length())
+    // In meters: a = -strength·|v|·v / mass. With v in points per second, that's
+    // -strength·|v|·v / (mass·150) points per second squared.
+    return body.velocity * (-strength * body.velocity.length() * body.inverseMass / POINTS_PER_METER)
+}
+
+/**
  * The acceleration [field] (currently at [fieldWorldPosition]) contributes to something at
  * [worldPosition] moving at [velocity] -- position/velocity-based rather than
  * [SKPhysicsBody]-based, so both physics bodies and [SKEmitterNode] particles (which have no
  * physics body) can share this. Returns [Vector2.Zero] for a [SKFieldKind.Velocity] field, which
- * overrides velocity directly instead of accelerating it -- see [fieldOverrideVelocity].
+ * overrides velocity directly instead of accelerating it -- see [fieldOverrideVelocity]. A
+ * [SKFieldKind.Drag] field here is a plain `-strength × velocity`, the drag particles get; physics
+ * bodies get [bodyDragAcceleration] instead.
  */
 internal fun fieldAcceleration(
     field: SKFieldNode,

@@ -629,9 +629,16 @@ categories recur throughout and are called out once here rather than per item:
   started at 0, linear fields ignored it and normalized their vector, and `minimumRadius` started
   at 0. `SKEmitterNode` particles respond to fields through the same formula; that particles share
   it with physics bodies hasn't been recorded on Apple separately.
-- **`dragField` is a plain `−strength × velocity` drag.** Apple's slows a body non-linearly and,
-  from a strength of about 0.1, sends it to the 36000 points/s speed cap instead; that isn't
-  mirrored (`docs/PARITY_GAP_PLAN.md` P7).
+- **`dragField` slows physics bodies as Apple's does** (since 0.5.0, recorded on iOS/tvOS
+  simulators): a force of `strength` newtons per (meter per second) squared against the body's
+  velocity, so it grows with the square of the speed and slows a lighter body more, weakened by
+  `falloff` like the gravity fields. It's integrated explicitly each 1/120-second substep, so too
+  strong a drag for the body's mass and speed overshoots, reversing the body faster each substep
+  until it reaches the 36000 points/s speed cap, just as Apple's does (a radius-2 body at 300
+  points/s already does from a strength of about 0.07). Before that, the drag was a plain
+  `−strength × velocity` acceleration that ignored mass and `falloff`. `SKEmitterNode` particles,
+  which have no mass, still slow by `strength × velocity`; Apple's drag on particles hasn't been
+  recorded.
 - **`physicsBodyOutline(node)` is an addition with no Apple counterpart.** Apple keeps physics-body
   shapes private and reads them only for GameplayKit's `SKNode.obstacles(fromNodePhysicsBodies:)`.
   This top-level function returns the same outline in scene space, so
@@ -743,11 +750,22 @@ categories recur throughout and are called out once here rather than per item:
   simulators).
 - **`SKTileMapNode.numberOfColumns`/`numberOfRows` are fixed at construction** — Apple allows
   resizing a live map (preserving existing tiles); this port doesn't.
-- **Automapping's rule-matching algorithm is *contract-conformant, not bit-identical*** with
-  Apple's own (undocumented) version: it scores each candidate `SKTileGroupRule` by how many
-  adjacency bits it shares with the tile's actual same-group neighbor configuration (8 neighbors
-  for `Grid`, 6 for the hexagonal types — an exact match always wins outright; otherwise the
-  closest by Hamming distance), rather than Apple's unpublished matching/tie-breaking behavior.
+- **Automapping picks rules differently from Apple's.** This port scores each candidate
+  `SKTileGroupRule` by how many adjacency bits it shares with the tile's actual same-group neighbor
+  configuration (8 neighbors for `Grid`, 6 for the hexagonal types). An exact match always wins,
+  and otherwise the closest by Hamming distance. Apple's automapping works more like a paint brush
+  (verified on iOS/tvOS simulators, recorded in the tic-tac-toe sample's `SpriteKitParity`
+  probes):
+  - With a rule for every mask, a tile takes the rule for its four edge neighbors. Diagonal
+    neighbors never count.
+  - With an Xcode adjacency group's 13 rules (center, eight edges, four inner corners), placing one
+    tile also paints its eight neighbors with the edge rules around it.
+  - Placing the group on a cell that already holds it changes nothing, so a block placed tile by
+    tile comes out uneven.
+  - A tile no rule fits keeps its group but gets no definition.
+
+  Apple doesn't document this matching, and its results depend on the order tiles are placed in,
+  so this port keeps its own matching.
   For the hexagonal types, which of the 8 `SKTileAdjacencyMask` bits corresponds to which actual
   neighbor cell depends on the tile's own row (`HexagonalPointy`) or column (`HexagonalFlat`)
   parity, since adjacent rows/columns are offset from each other by half a tile.

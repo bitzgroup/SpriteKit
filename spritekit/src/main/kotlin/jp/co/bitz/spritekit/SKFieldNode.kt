@@ -28,11 +28,11 @@ public class SKFieldNode private constructor(
     public var strength: Float = 1f
 
     /**
-     * The exponent of how a gravity field weakens with distance from this node: its strength is
+     * The exponent of how a field weakens with distance from this node: its strength is
      * divided by the distance in meters (150 points) raised to this power, so `0` keeps it constant
-     * and `2` is inverse-square. Applies to [radialGravityField] and [linearGravityField], as on
-     * Apple; [dragField] and [velocityField] ignore it. Defaults to `2` for [radialGravityField]
-     * and `0` for the others, matching Apple.
+     * and `2` is inverse-square. Applies to [radialGravityField], [linearGravityField] and, on
+     * physics bodies, [dragField], as on Apple; [velocityField] ignores it. Defaults to `2` for
+     * [radialGravityField] and `0` for the others, matching Apple.
      */
     public var falloff: Float = if (kind == SKFieldKind.RadialGravity) 2f else 0f
 
@@ -91,7 +91,13 @@ public class SKFieldNode private constructor(
         public fun linearGravityField(direction: Vector2): SKFieldNode =
             SKFieldNode(SKFieldKind.LinearGravity).apply { this.direction = direction }
 
-        /** A field that decelerates bodies proportionally to their own velocity, simulating air/fluid resistance. */
+        /**
+         * A field that slows bodies like air or fluid resistance. On a physics body it pushes
+         * against the velocity with a force of [strength] newtons per (meter per second) squared,
+         * so a lighter or faster body slows more, as on Apple. Too strong a drag for the body's
+         * mass and speed overshoots and drives it to the speed cap instead, as Apple's does.
+         * Particles slow by `strength × velocity`. See `docs/API_COMPATIBILITY.md`.
+         */
         public fun dragField(): SKFieldNode = SKFieldNode(SKFieldKind.Drag)
 
         /**
