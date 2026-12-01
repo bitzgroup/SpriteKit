@@ -31,16 +31,33 @@ internal data class SKVertexColor(
  * white fallback texture — used by untextured [SKSpriteNode]s, every [SKShapeNode] stroke, and
  * every [SKShapeNode] fill without an [SKShapeNode.fillTexture]), [blendMode], [shader] (`null`
  * draws with the renderer's default program — only [SKSpriteNode] can set one, see
- * `SKShader.kt`), and — if this command's node was under an [SKCropNode] — [clipRect] (in the same
- * space as [vertices], `null` meaning unclipped). Not part of the public API.
+ * `SKShader.kt`), and — if this command's node is under an [SKCropNode] — that node's [mask].
+ * [masksByThreshold] says how the command covers a mask it's part of: wholly wherever its alpha
+ * reaches [SK_MASK_THRESHOLD] (sprites and other textured quads) or by its alpha (shapes). Not part
+ * of the public API.
  */
 internal data class SKRenderCommand(
     val texture: SKTexture?,
     val blendMode: SKBlendMode,
     val vertices: List<SKRenderVertex>,
     val color: SKVertexColor,
-    val clipRect: Rect? = null,
+    val mask: SKRenderMask? = null,
     val shader: SKShader? = null,
+    val masksByThreshold: Boolean = true,
+)
+
+/** The alpha at which a sprite's pixel covers an [SKCropNode]'s mask, as on Apple (recorded on iOS/tvOS). */
+internal const val SK_MASK_THRESHOLD = 0.05f
+
+/**
+ * An [SKCropNode]'s mask: the [commands] that draw its [SKCropNode.maskNode], in the same space as
+ * the content they mask. Content under the crop node shows in proportion to the coverage they draw
+ * (see [SKRenderCommand.masksByThreshold]), within [parent], an enclosing crop node's mask, if any;
+ * [commands] are themselves masked by [parent]. Compared by identity. Not part of the public API.
+ */
+internal class SKRenderMask(
+    val commands: List<SKRenderCommand>,
+    val parent: SKRenderMask?,
 )
 
 /**
@@ -57,8 +74,9 @@ internal data class SKRenderCommand(
  * texture, blend mode, vertex color" shape, so one renderer draws all three node types.
  *
  * Every position is expressed relative to [SKScene.camera] if one is set, or [scene] itself
- * otherwise — see `docs/ARCHITECTURE.md`. Descendants of an [SKCropNode] carry that node's
- * (possibly further narrowed, if nested) [SKRenderCommand.clipRect].
+ * otherwise — see `docs/ARCHITECTURE.md`. Descendants of an [SKCropNode] carry that
+ * node's [SKRenderCommand.mask], and are drawn together where the crop node itself is in the
+ * order — their z-positions only order them among themselves — as on Apple.
  *
  * Pure Kotlin, reusing [SKNode.convertTo] to correctly account for every
  * ancestor's position/rotation/scale — no OpenGL dependency, so this is unit-testable
@@ -88,24 +106,45 @@ internal fun buildSubtreeRenderCommands(
     val commands = SKRenderCommandCollector(node.parent ?: node, pixelSize).collect(node)
     if (node.parent != null) return commands
     // Without a parent, the walk drew in the node's own space; its frame applies its transform.
-    return commands.map { command ->
+    return SKRenderCommandMapper(node::localToParent, base = null).map(commands)
+}
+
+/**
+ * Moves commands into another space by [transform], each mask with them, and puts those drawn
+ * without a mask under [base].
+ */
+private class SKRenderCommandMapper(
+    private val transform: (Vector2) -> Vector2,
+    private val base: SKRenderMask?,
+) {
+    private val masks = IdentityHashMap<SKRenderMask, SKRenderMask>()
+
+    fun map(commands: List<SKRenderCommand>): List<SKRenderCommand> = commands.map(::map)
+
+    private fun map(command: SKRenderCommand): SKRenderCommand =
         command.copy(
-            vertices = command.vertices.map { it.copy(position = node.localToParent(it.position)) },
-            clipRect = command.clipRect?.let { boundingRectOf(corners(it).map(node::localToParent)) },
+            vertices = command.vertices.map { it.copy(position = transform(it.position)) },
+            mask = map(command.mask),
         )
-    }
+
+    private fun map(mask: SKRenderMask?): SKRenderMask? =
+        if (mask == null) {
+            base
+        } else {
+            masks.getOrPut(mask) { SKRenderMask(map(mask.commands), map(mask.parent)) }
+        }
 }
 
 /**
  * Everything a leaf node needs to build its [SKRenderCommand]: where it's drawn relative to,
- * any inherited crop, and [zPosition] — this node's *effective* z-position (its own
+ * any inherited crop node's mask, and [zPosition] — this node's *effective* z-position (its own
  * [SKNode.zPosition] plus every ancestor's), used as the sort key instead of the node's own raw
  * value so a container's zPosition lifts its whole subtree, matching Apple.
  */
 @Suppress("LongParameterList")
 private class RenderContext(
     val referenceNode: SKNode,
-    val clipRect: Rect?,
+    val mask: SKRenderMask?,
     val add: (SKRenderCommand, Float) -> Unit,
     val zPosition: Float,
     val worldVersion: Long,
@@ -115,11 +154,18 @@ private class RenderContext(
 
 /**
  * Walks a scene's tree (or one subtree), collecting [SKRenderCommand]s. Holds the mutable state the walk needs
- * (the output list, a tree-order counter).
+ * (the output list, a tree-order counter). An [SKCropNode]'s children are collected by a collector
+ * of their own, under the crop node's [mask], sharing [emittersBySpace].
  */
 private class SKRenderCommandCollector(
     private val referenceNode: SKNode,
     private val pixelSize: Float,
+    private val mask: SKRenderMask? = null,
+    /**
+     * Every emitter in the scene with particles living in another node's space (its
+     * [SKEmitterNode.targetNode]), keyed by that node: they're drawn with it, not with the emitter.
+     */
+    private val emittersBySpace: IdentityHashMap<SKNode, MutableList<SKEmitterNode>> = IdentityHashMap(),
 ) {
     private val commands = mutableListOf<Pair<SKRenderCommand, Pair<Float, Int>>>()
     private var order = 0
@@ -130,24 +176,20 @@ private class SKRenderCommandCollector(
     // main walk does reach them is harmless -- see that function's KDoc.
     private val referenceVersion = referenceWorldVersion(referenceNode)
 
-    /**
-     * Every emitter in the scene with particles living in another node's space (its
-     * [SKEmitterNode.targetNode]), keyed by that node: they're drawn with it, not with the emitter.
-     */
-    private val emittersBySpace = IdentityHashMap<SKNode, MutableList<SKEmitterNode>>()
-
     fun collect(root: SKNode): List<SKRenderCommand> {
         collectTargetedEmitters(root)
         visit(
             root,
             inheritedAlpha = 1f,
             inheritedHidden = false,
-            inheritedClip = null,
             inheritedZPosition = 0f,
             parentWorldVersion = 0L,
         )
-        return commands.sortedWith(compareBy({ it.second.first }, { it.second.second })).map { it.first }
+        return sorted()
     }
+
+    private fun sorted(): List<SKRenderCommand> =
+        commands.sortedWith(compareBy({ it.second.first }, { it.second.second })).map { it.first }
 
     private fun collectTargetedEmitters(node: SKNode) {
         if (node is SKEmitterNode) {
@@ -165,12 +207,10 @@ private class SKRenderCommandCollector(
         commands += command to (zPosition to order)
     }
 
-    @Suppress("LongParameterList")
     private fun visit(
         node: SKNode,
         inheritedAlpha: Float,
         inheritedHidden: Boolean,
-        inheritedClip: Rect?,
         inheritedZPosition: Float,
         parentWorldVersion: Long,
     ) {
@@ -179,29 +219,60 @@ private class SKRenderCommandCollector(
         val alpha = inheritedAlpha * node.alpha
         val zPosition = inheritedZPosition + node.zPosition
         val worldVersion = node.worldTransformVersion(parentWorldVersion)
-        val clip =
-            if (node is SKCropNode) {
-                cropClip(
-                    node,
-                    referenceNode,
-                    inheritedClip,
-                )
-            } else {
-                CropResult(inheritedClip, skip = false)
-            }
-        if (clip.skip) return
-
-        // A node added as its crop-node parent's own maskNode (the common way to position a
-        // mask consistently with its siblings, matching Apple) is consumed as the mask, not
-        // rendered a second time as ordinary content.
-        val isCropMask = (node.parent as? SKCropNode)?.maskNode === node
-        if (!isCropMask && !hidden && alpha > 0f) {
+        if (node is SKCropNode) {
+            visitCrop(node, inheritedAlpha, hidden, zPosition, worldVersion)
+            return
+        }
+        if (!hidden && alpha > 0f) {
             val context =
-                RenderContext(referenceNode, clip.rect, ::add, zPosition, worldVersion, referenceVersion, pixelSize)
+                RenderContext(referenceNode, mask, ::add, zPosition, worldVersion, referenceVersion, pixelSize)
             addCommand(node, context, alpha)
             emittersBySpace[node]?.forEach { addParticleCommands(it, node, context, alpha) }
         }
-        for (child in node.children) visit(child, alpha, hidden, clip.rect, zPosition, worldVersion)
+        for (child in node.children) visit(child, alpha, hidden, zPosition, worldVersion)
+    }
+
+    /**
+     * [node]'s children, collected under its mask and added together at [node]'s place in the
+     * order. As on Apple (recorded on iOS/tvOS): without a [SKCropNode.maskNode] nothing is
+     * cropped; a mask that draws nothing hides everything; and the crop node's own alpha doesn't
+     * apply to its children, though `0` hides them.
+     */
+    private fun visitCrop(
+        node: SKCropNode,
+        inheritedAlpha: Float,
+        hidden: Boolean,
+        zPosition: Float,
+        worldVersion: Long,
+    ) {
+        if (hidden || node.alpha <= 0f) return
+        val maskNode = node.maskNode
+        val cropMask =
+            if (maskNode == null) {
+                mask
+            } else {
+                SKRenderMask(maskCommands(node, maskNode).ifEmpty { return }, parent = mask)
+            }
+        val group = SKRenderCommandCollector(referenceNode, pixelSize, cropMask, emittersBySpace)
+        for (child in node.children) group.visit(child, inheritedAlpha, false, zPosition, worldVersion)
+        for (command in group.sorted()) add(command, zPosition)
+    }
+
+    /**
+     * The commands drawing [maskNode] where [crop] uses it: placed by its own transform in
+     * [crop]'s space, wherever (or whether) it's in the tree, with its own alpha and visibility but
+     * not its ancestors' (recorded on iOS/tvOS); masked by [mask], any enclosing crop node's.
+     */
+    private fun maskCommands(
+        crop: SKCropNode,
+        maskNode: SKNode,
+    ): List<SKRenderCommand> {
+        // In the mask's parent's space, which its own transform maps it into; without a parent,
+        // the walk draws in the mask's own space, so that transform is applied here instead.
+        val local = SKRenderCommandCollector(maskNode.parent ?: maskNode, pixelSize)
+        val toCrop: (Vector2) -> Vector2 = if (maskNode.parent == null) maskNode::localToParent else { point -> point }
+        return SKRenderCommandMapper({ crop.convertTo(toCrop(it), referenceNode) }, base = mask)
+            .map(local.collect(maskNode))
     }
 }
 
@@ -232,36 +303,6 @@ private fun addCommand(
     }
 }
 
-/**
- * [rect] is the clip to use for this crop node's children; `skip` means the crop reduced to an
- * empty area — don't render its subtree at all.
- */
-private class CropResult(val rect: Rect?, val skip: Boolean)
-
-private fun cropClip(
-    node: SKCropNode,
-    referenceNode: SKNode,
-    inheritedClip: Rect?,
-): CropResult {
-    // Apple: a nil maskNode means nothing is visible.
-    val mask = node.maskNode ?: return CropResult(inheritedClip, skip = true)
-    val maskRect = frameInReferenceSpace(mask, referenceNode)
-    // Not `inheritedClip?.intersection(maskRect) ?: maskRect`: that `?:` would also (wrongly)
-    // fall back to `maskRect` when `intersection` itself returns null for a genuine
-    // no-overlap case, silently hiding it instead of skipping the subtree below.
-    val combined = if (inheritedClip == null) maskRect else inheritedClip.intersection(maskRect)
-    return if (combined == null) CropResult(inheritedClip, skip = true) else CropResult(combined, skip = false)
-}
-
-/** [node]'s [SKNode.calculateAccumulatedFrame], converted from its own parent's space into [referenceNode]'s. */
-private fun frameInReferenceSpace(
-    node: SKNode,
-    referenceNode: SKNode,
-): Rect {
-    val space = node.parent ?: node
-    return boundingRectOf(corners(node.calculateAccumulatedFrame()).map { space.convertTo(it, referenceNode) })
-}
-
 private fun addSpriteCommand(
     node: SKSpriteNode,
     context: RenderContext,
@@ -290,7 +331,7 @@ private fun addSpriteCommand(
                     alpha,
                     tintsAlpha = true,
                 ),
-            clipRect = context.clipRect,
+            mask = context.mask,
             shader = node.shader,
         ),
         context.zPosition,
@@ -316,7 +357,7 @@ private fun addLabelCommand(
             vertices = quadVertices(corners, texture.textureRect),
             // fontColor is already baked into the rendered texture; color tints it like a sprite's
             color = tintedVertexColor(node.color, node.colorBlendFactor, alpha, tintsAlpha = true),
-            clipRect = context.clipRect,
+            mask = context.mask,
         ),
         context.zPosition,
     )
@@ -347,7 +388,7 @@ private fun addShapeCommands(
             if (!range.isEmpty()) {
                 val vertices = fillVertices(node, shape, worldVertices.slice(range), range)
                 context.add(
-                    shapeCommand(node, vertices, node.fillColor, fillAlpha, context.clipRect, node.fillTexture),
+                    shapeCommand(node, vertices, node.fillColor, fillAlpha, context.mask, node.fillTexture),
                     context.zPosition,
                 )
             }
@@ -356,7 +397,7 @@ private fun addShapeCommands(
             val range = shape.strokeRanges[index]
             if (!range.isEmpty()) {
                 context.add(
-                    shapeCommand(node, worldVertices.slice(range), node.strokeColor, strokeAlpha, context.clipRect),
+                    shapeCommand(node, worldVertices.slice(range), node.strokeColor, strokeAlpha, context.mask),
                     context.zPosition,
                 )
             }
@@ -415,14 +456,17 @@ private fun SKShapeWorldVerticesCache.isFresh(
 /** [range]'s slice of this list — a view ([List.subList]), not a copy. */
 private fun <T> List<T>.slice(range: IntRange): List<T> = subList(range.first, range.last + 1)
 
-/** One of [node]'s fill or stroke commands, drawn with its [SKShapeNode.blendMode]. */
+/**
+ * One of [node]'s fill or stroke commands, drawn with its [SKShapeNode.blendMode]. A shape covers a
+ * mask by its alpha, as on Apple (recorded on iOS/tvOS).
+ */
 @Suppress("LongParameterList")
 private fun shapeCommand(
     node: SKShapeNode,
     vertices: List<SKRenderVertex>,
     colorInt: Int,
     alpha: Float,
-    clipRect: Rect?,
+    mask: SKRenderMask?,
     texture: SKTexture? = null,
 ): SKRenderCommand =
     SKRenderCommand(
@@ -430,7 +474,8 @@ private fun shapeCommand(
         blendMode = node.blendMode,
         vertices = vertices,
         color = SKVertexColor(redOf(colorInt), greenOf(colorInt), blueOf(colorInt), alpha),
-        clipRect = clipRect,
+        mask = mask,
+        masksByThreshold = false,
     )
 
 /**
@@ -468,7 +513,7 @@ private fun addParticleCommands(
                 blendMode = emitter.particleBlendMode,
                 vertices = quadVertices(corners, uv),
                 color = tintedVertexColor(colorInt, colorBlendFactor, alpha * particleAlpha, tintsAlpha = true),
-                clipRect = context.clipRect,
+                mask = context.mask,
             ),
             context.zPosition + particle.zPosition,
         )
@@ -522,7 +567,7 @@ private fun addTileCommand(
             vertices = quadVertices(corners, uv),
             // Apple doesn't draw a tile map's color at any colorBlendFactor (verified on iOS/tvOS).
             color = SKVertexColor(1f, 1f, 1f, alpha),
-            clipRect = context.clipRect,
+            mask = context.mask,
         ),
         context.zPosition,
     )

@@ -7,11 +7,12 @@ package jp.co.bitz.spritekit
  * loss" section.
  *
  * [compiledSource] additionally tracks *which* [SKShader.source] string was last compiled into
- * [program] — [SKShader.source] is a mutable `var`, and this lets the renderer recompile on an
- * in-place edit, not just after `EGLContext` loss.
+ * [binding] — [SKShader.source] is a mutable `var`, and this lets the renderer recompile on an
+ * in-place edit, not just after `EGLContext` loss. [masked] is the same for the variant the
+ * renderer draws under an [SKCropNode].
  */
 internal class SKShaderGpuState {
-    var program: Int = 0
+    var binding: SKProgramBinding? = null
     var uploadedGeneration: Int = -1
     var compiledSource: String? = null
 
@@ -22,11 +23,8 @@ internal class SKShaderGpuState {
      * actually edited again.
      */
     var compileFailed: Boolean = false
-    var positionAttrib: Int = 0
-    var texCoordAttrib: Int = 0
-    var colorAttrib: Int = 0
-    var mvpUniform: Int = 0
-    var textureUniform: Int = 0
+
+    val masked: SKShaderGpuState by lazy { SKShaderGpuState() }
 }
 
 /**

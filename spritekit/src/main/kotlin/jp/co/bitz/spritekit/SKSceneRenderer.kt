@@ -8,6 +8,7 @@ import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.IdentityHashMap
 
 private const val VERTEX_SHADER_SOURCE = """
     uniform mat4 u_MVP;
@@ -33,25 +34,125 @@ private const val FRAGMENT_SHADER_SOURCE = """
     }
 """
 
+/**
+ * The fragment shader for everything [SKCropNode] needs: drawing a mask's coverage (`sk_MaskPass`
+ * `1`, by [SK_MASK_THRESHOLD]; `2`, by alpha) and multiplying a color or coverage by an enclosing
+ * mask's (`sk_Masked`), sampled at the same framebuffer pixel. High precision where available, as
+ * `gl_FragCoord` counts whole framebuffer pixels.
+ */
+private val MASK_FRAGMENT_SHADER_SOURCE = """
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    uniform sampler2D u_Texture;
+    uniform sampler2D sk_Mask;
+    uniform vec2 sk_MaskSize;
+    uniform float sk_Masked;
+    uniform float sk_MaskPass;
+    varying vec2 v_TexCoord;
+    varying vec4 v_Color;
+    void main() {
+        vec4 color = texture2D(u_Texture, v_TexCoord) * v_Color;
+        if (sk_MaskPass > 1.5) {
+            color = vec4(color.a);
+        } else if (sk_MaskPass > 0.5) {
+            color = vec4(color.a >= $SK_MASK_THRESHOLD ? 1.0 : 0.0);
+        }
+        if (sk_Masked > 0.5) {
+            float coverage = texture2D(sk_Mask, gl_FragCoord.xy / sk_MaskSize).a;
+            if (coverage <= 0.0) discard;
+            color *= coverage;
+        }
+        gl_FragColor = color;
+    }
+"""
+
+/** Replaces a custom [SKShader]'s `main`, which [MASKED_MAIN_SOURCE] calls before applying a mask. */
+private val USER_MAIN = Regex("""\bvoid\s+main\s*\(\s*(void)?\s*\)""")
+
+/** Appended to a custom [SKShader]'s source, renamed by [USER_MAIN], to draw it under an [SKCropNode]. */
+private const val MASKED_MAIN_SOURCE = """
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #endif
+    uniform sampler2D sk_Mask;
+    uniform vec2 sk_MaskSize;
+    void main() {
+        sk_userMain();
+        float coverage = texture2D(sk_Mask, gl_FragCoord.xy / sk_MaskSize).a;
+        if (coverage <= 0.0) discard;
+        gl_FragColor *= coverage;
+    }
+"""
+
+/** [source], a custom [SKShader]'s, drawing under an [SKCropNode]'s mask. */
+private fun maskedSource(source: String): String = USER_MAIN.replace(source, "void sk_userMain()") + MASKED_MAIN_SOURCE
+
+/** The texture unit a mask is sampled from: the last one GLES 2.0 guarantees a fragment shader. */
+private const val MASK_TEXTURE_UNIT = 7
+
+private const val MASK_PASS_NONE = 0f
+private const val MASK_PASS_THRESHOLD = 1f
+private const val MASK_PASS_ALPHA = 2f
+
 private const val FLOATS_PER_VERTEX = 8 // position(2) + texCoord(2) + color(4)
 private const val BYTES_PER_FLOAT = 4
 private const val VERTICES_PER_QUAD = 6
 
 /**
  * Which linked GL program a run draws with, plus its attribute/uniform locations — the renderer's
- * own default program (from [SKSceneRenderer.onSurfaceCreated]), or a custom [SKShader]'s
+ * own default or mask program (from [SKSceneRenderer.onSurfaceCreated]), or a custom [SKShader]'s
  * (lazily-compiled by [SKSceneRenderer.resolveProgram]). Locations vary per linked program even
  * when the attribute/uniform *names* are shared, so every run resolves and binds its own, rather
- * than assuming the default program's locations apply everywhere.
+ * than assuming the default program's locations apply everywhere. A mask uniform a program doesn't
+ * declare is `-1`.
  */
-private class SKProgramBinding(
+@Suppress("LongParameterList")
+internal class SKProgramBinding(
     val program: Int,
     val positionAttrib: Int,
     val texCoordAttrib: Int,
     val colorAttrib: Int,
     val mvpUniform: Int,
     val textureUniform: Int,
+    val maskUniform: Int,
+    val maskSizeUniform: Int,
+    val maskedUniform: Int,
+    val maskPassUniform: Int,
 )
+
+/**
+ * Where one [SKSceneRenderer] call draws: a framebuffer of [width]x[height] pixels (`0`, the view's
+ * own), a `glViewport` of [viewportSize] at [viewportOffset] showing [projection], each vertex's
+ * alpha scaled by [globalAlpha] and everything clipped to [outerClip]. Also tracks which
+ * [SKRenderMask] each of the renderer's mask framebuffers holds while it draws.
+ */
+@Suppress("LongParameterList")
+private class SKDrawTarget(
+    val framebuffer: Int,
+    val width: Int,
+    val height: Int,
+    val projection: SKSceneProjection,
+    val viewportOffset: Vector2,
+    val viewportSize: Vector2,
+    val globalAlpha: Float = 1f,
+    val outerClip: Rect? = null,
+) {
+    val masksInSlots = mutableListOf<SKRenderMask?>()
+    val slots = IdentityHashMap<SKRenderMask, Int>()
+
+    fun bind(framebuffer: Int) {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
+        GLES20.glViewport(
+            viewportOffset.x.toInt(),
+            viewportOffset.y.toInt(),
+            viewportSize.x.toInt(),
+            viewportSize.y.toInt(),
+        )
+    }
+}
 
 /**
  * The OpenGL ES 2.0 scene renderer: compiles the default shader program, uploads/re-uploads
@@ -61,20 +162,31 @@ private class SKProgramBinding(
  * mode, vertex color" shape — batched into as few `glDrawArrays` calls as practical by runs of
  * consecutive commands sharing a texture and [SKBlendMode].
  *
+ * Content under an [SKCropNode] is drawn with its mask's coverage multiplied in: the mask's
+ * commands are first drawn, as coverage, into a framebuffer the size of the one being drawn into,
+ * one per level of nesting, which the content samples pixel for pixel.
+ *
  * Not part of the public API — an [SKView] implementation detail. Touches real
  * `GLES20`/`GLUtils`/`Matrix` calls throughout, so — unlike this file's siblings — it isn't
  * covered by unit tests; see `docs/ROADMAP.md`'s testing notes.
  */
 internal class SKSceneRenderer {
     private lateinit var defaultBinding: SKProgramBinding
+    private lateinit var maskBinding: SKProgramBinding
     private var whiteTextureId = 0
+
+    /** The framebuffers masks are drawn into, by [maskSlot]. */
+    private val maskFramebuffers = mutableListOf<SKOffscreenFramebuffer?>()
     private val mvpMatrix = FloatArray(16)
     private var vertexBuffer = allocateVertexBuffer(64)
 
     /** (Re)compiles the shader program and the fallback white texture. Call from `onSurfaceCreated`. */
     fun onSurfaceCreated() {
         defaultBinding = linkBinding(compileProgram(VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE))
+        maskBinding = linkBinding(compileProgram(VERTEX_SHADER_SOURCE, MASK_FRAGMENT_SHADER_SOURCE))
         whiteTextureId = createWhiteTexture()
+        // A new context: the old framebuffers went with the old one.
+        maskFramebuffers.clear()
     }
 
     /**
@@ -84,8 +196,8 @@ internal class SKSceneRenderer {
      * [SKScene.backgroundColor]), then draws [scene]'s
      * content into a `glViewport` of [viewportSize] (defaulting to the full [viewWidth]x
      * [viewHeight]) at [viewportOffset], each vertex's alpha additionally scaled by [globalAlpha],
-     * and — if set — every command further clipped to [outerClip] (in the same space as
-     * [SKRenderCommand.clipRect], intersected with each command's own). [allowsTransparency] keeps
+     * and — if set — every command clipped to [outerClip] (in the same space as the commands'
+     * vertices). [allowsTransparency] keeps
      * the background's alpha (see [SKView.allowsTransparency]). [pixelSize] is passed to
      * [buildRenderCommands]. [showsPhysics] draws every physics body's outline on top, one view
      * pixel wide (see [physicsOutlineCommands]). Returns what the frame cost, for [SKView]'s
@@ -141,8 +253,8 @@ internal class SKSceneRenderer {
             val unitsPerPixel = (projection.right - projection.left) / size.x
             commands = commands + physicsOutlineCommands(scene, scene.camera ?: scene, unitsPerPixel)
         }
-        val statistics =
-            drawCommands(commands, resourceRegistry, projection, viewportOffset, size, globalAlpha, outerClip)
+        val target = SKDrawTarget(0, viewWidth, viewHeight, projection, viewportOffset, size, globalAlpha, outerClip)
+        val statistics = drawCommands(commands, resourceRegistry, target, target.framebuffer)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
         return statistics
     }
@@ -162,15 +274,8 @@ internal class SKSceneRenderer {
         Matrix.orthoM(mvpMatrix, 0, 0f, width, 0f, height, -1f, 1f)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
         val projection = SKSceneProjection(left = 0f, right = width, bottom = 0f, top = height)
-        drawCommands(
-            commands,
-            resourceRegistry,
-            projection,
-            viewportOffset = Vector2.Zero,
-            viewportSize = Vector2(width, height),
-            globalAlpha = 1f,
-            outerClip = null,
-        )
+        val target = SKDrawTarget(0, viewWidth, viewHeight, projection, Vector2.Zero, Vector2(width, height))
+        drawCommands(commands, resourceRegistry, target, target.framebuffer)
     }
 
     /**
@@ -201,7 +306,10 @@ internal class SKSceneRenderer {
             val projection = SKSceneProjection(area.left, area.right, area.top, area.bottom)
             Matrix.orthoM(mvpMatrix, 0, projection.left, projection.right, projection.bottom, projection.top, -1f, 1f)
             val size = Vector2(pixelWidth.toFloat(), pixelHeight.toFloat())
-            drawCommands(commands, resourceRegistry, projection, Vector2.Zero, size, globalAlpha = 1f, outerClip = null)
+            val target =
+                SKDrawTarget(framebuffer.framebuffer, pixelWidth, pixelHeight, projection, Vector2.Zero, size)
+            drawCommands(commands, resourceRegistry, target, target.framebuffer)
+            framebuffer.bind()
             return framebuffer.readBitmap()
         } finally {
             framebuffer.release()
@@ -209,23 +317,32 @@ internal class SKSceneRenderer {
         }
     }
 
-    @Suppress("LongParameterList")
+    /**
+     * Draws [commands] into [destination] (a framebuffer in [target]'s size), as coverage when
+     * [maskPass] — one of a mask's commands — or else as color. Each run under a mask first makes
+     * sure that mask is drawn ([drawMask]).
+     */
     private fun drawCommands(
         commands: List<SKRenderCommand>,
         resourceRegistry: SKResourceRegistry,
-        projection: SKSceneProjection,
-        viewportOffset: Vector2,
-        viewportSize: Vector2,
-        globalAlpha: Float,
-        outerClip: Rect?,
+        target: SKDrawTarget,
+        destination: Int,
+        maskPass: Boolean = false,
     ): SKRenderStatistics {
         if (commands.isEmpty()) return SKRenderStatistics.Zero
-        GLES20.glEnable(GLES20.GL_BLEND)
         var statistics = SKRenderStatistics.Zero
         var index = 0
         while (index < commands.size) {
             val run = takeRun(commands, index)
-            drawRun(run, resourceRegistry, projection, viewportOffset, viewportSize, globalAlpha, outerClip)
+            val mask = run.first().mask
+            val maskTexture =
+                mask?.let {
+                    val framebuffer = drawMask(it, resourceRegistry, target)
+                    target.bind(destination)
+                    framebuffer.texture
+                }
+            GLES20.glEnable(GLES20.GL_BLEND)
+            drawRun(run, resourceRegistry, target, maskTexture, maskPass)
             val quads = run.sumOf { it.vertices.size } / VERTICES_PER_QUAD
             statistics += SKRenderStatistics(drawCount = 1, quadCount = quads)
             index += run.size
@@ -234,20 +351,74 @@ internal class SKSceneRenderer {
         return statistics
     }
 
-    @Suppress("LongParameterList")
+    /**
+     * The framebuffer holding [mask]'s coverage, drawn into it unless it already is. Each mask has
+     * a slot ([maskSlot]) above those of every mask its own commands are drawn under, so drawing
+     * it never overwrites a mask it needs.
+     */
+    private fun drawMask(
+        mask: SKRenderMask,
+        resourceRegistry: SKResourceRegistry,
+        target: SKDrawTarget,
+    ): SKOffscreenFramebuffer {
+        val slot = maskSlot(mask, target)
+        val framebuffer = maskFramebuffer(slot, target.width, target.height)
+        if (target.masksInSlots.getOrNull(slot) === mask) return framebuffer
+        target.bind(framebuffer.framebuffer)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        drawCommands(mask.commands, resourceRegistry, target, framebuffer.framebuffer, maskPass = true)
+        while (target.masksInSlots.size <= slot) target.masksInSlots += null
+        target.masksInSlots[slot] = mask
+        return framebuffer
+    }
+
+    /** [mask]'s slot: one above the highest of the masks its commands are drawn under, or `0`. */
+    private fun maskSlot(
+        mask: SKRenderMask,
+        target: SKDrawTarget,
+    ): Int =
+        target.slots.getOrPut(mask) {
+            val inner = mask.commands.mapNotNullTo(mutableSetOf()) { it.mask } + listOfNotNull(mask.parent)
+            (inner.maxOfOrNull { maskSlot(it, target) } ?: -1) + 1
+        }
+
+    /** The mask framebuffer for [slot], (re)created at [width]x[height] if it isn't that size. */
+    private fun maskFramebuffer(
+        slot: Int,
+        width: Int,
+        height: Int,
+    ): SKOffscreenFramebuffer {
+        while (maskFramebuffers.size <= slot) maskFramebuffers += null
+        val existing = maskFramebuffers[slot]
+        if (existing != null && existing.width == width && existing.height == height) return existing
+        existing?.release()
+        return SKOffscreenFramebuffer(width, height).also { maskFramebuffers[slot] = it }
+    }
+
+    /**
+     * Draws [run], multiplied by [maskTexture]'s coverage when it isn't `null`, and as coverage
+     * itself when [maskPass].
+     */
     private fun drawRun(
         run: List<SKRenderCommand>,
         resourceRegistry: SKResourceRegistry,
-        projection: SKSceneProjection,
-        viewportOffset: Vector2,
-        viewportSize: Vector2,
-        globalAlpha: Float,
-        outerClip: Rect?,
+        target: SKDrawTarget,
+        maskTexture: Int?,
+        maskPass: Boolean,
     ) {
-        applyScissor(combinedClip(run.first().clipRect, outerClip), projection, viewportOffset, viewportSize)
-        applyBlendMode(run.first().blendMode)
+        val first = run.first()
+        applyScissor(target.outerClip, target.projection, target.viewportOffset, target.viewportSize)
+        if (maskPass) applyBlendMode(SKBlendMode.Alpha) else applyBlendMode(first.blendMode)
 
-        val binding = resolveProgram(run.first().shader, resourceRegistry)
+        val binding =
+            when {
+                maskPass -> maskBinding
+                first.shader != null -> resolveProgram(first.shader, resourceRegistry, masked = maskTexture != null)
+                maskTexture != null -> maskBinding
+                else -> defaultBinding
+            }
         GLES20.glUseProgram(binding.program)
         GLES20.glUniformMatrix4fv(binding.mvpUniform, 1, false, mvpMatrix, 0)
         GLES20.glEnableVertexAttribArray(binding.positionAttrib)
@@ -255,14 +426,26 @@ internal class SKSceneRenderer {
         GLES20.glEnableVertexAttribArray(binding.colorAttrib)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId(run.first().texture, resourceRegistry))
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId(first.texture, resourceRegistry))
         GLES20.glUniform1i(binding.textureUniform, 0)
-        bindCustomUniforms(run.first().shader, binding.program, resourceRegistry)
+        bindCustomUniforms(if (maskPass) null else first.shader, binding.program, resourceRegistry)
+        bindMask(
+            binding,
+            maskTexture,
+            target,
+            if (!maskPass) {
+                MASK_PASS_NONE
+            } else if (first.masksByThreshold) {
+                MASK_PASS_THRESHOLD
+            } else {
+                MASK_PASS_ALPHA
+            },
+        )
 
         val vertexCount = run.sumOf { it.vertices.size }
         val buffer = ensureCapacity(vertexCount)
         buffer.clear()
-        for (command in run) appendCommand(buffer, command, globalAlpha)
+        for (command in run) appendCommand(buffer, command, target.globalAlpha)
         buffer.flip()
 
         val stride = FLOATS_PER_VERTEX * BYTES_PER_FLOAT
@@ -281,47 +464,57 @@ internal class SKSceneRenderer {
     }
 
     /**
-     * The [SKProgramBinding] to draw a run of commands sharing [shader] with — [defaultBinding]
-     * when `null`. Otherwise [shader]'s own program: recompiled when [SKShader.source] itself was
-     * edited in place since the last attempt, or — for a *previously successful* compile — when
-     * [SKResourceRegistry.generation] has moved on since (an `EGLContext` loss; a lost context
-     * can't be fixed by recompiling the same already-bad GLSL, so a prior failure isn't retried
-     * just because the context was recreated). A failed compile/link (invalid user-supplied GLSL)
-     * falls back to [defaultBinding] rather than crashing the render thread — see
-     * [SKShaderGpuState.compileFailed].
+     * Sets [binding]'s mask uniforms: [maskTexture] (the white texture when `null`, so no mask
+     * framebuffer being drawn into is ever bound), [target]'s size, and [maskPass].
      */
-    @Suppress(
-        "ReturnCount",
-    ) // three early-outs (no shader, cached failure, happy path) read clearer than one accumulator
+    private fun bindMask(
+        binding: SKProgramBinding,
+        maskTexture: Int?,
+        target: SKDrawTarget,
+        maskPass: Float,
+    ) {
+        if (binding.maskUniform < 0) return
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + MASK_TEXTURE_UNIT)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexture ?: whiteTextureId)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glUniform1i(binding.maskUniform, MASK_TEXTURE_UNIT)
+        if (binding.maskSizeUniform >= 0) {
+            GLES20.glUniform2f(
+                binding.maskSizeUniform,
+                target.width.toFloat(),
+                target.height.toFloat(),
+            )
+        }
+        if (binding.maskedUniform >= 0) GLES20.glUniform1f(binding.maskedUniform, if (maskTexture != null) 1f else 0f)
+        if (binding.maskPassUniform >= 0) GLES20.glUniform1f(binding.maskPassUniform, maskPass)
+    }
+
+    /**
+     * The [SKProgramBinding] to draw a run of commands sharing [shader] with: [shader]'s own
+     * program, or with [masked] its variant applying a mask ([MASKED_MAIN_SOURCE]). Recompiled when
+     * [SKShader.source] itself was edited in place since the last attempt, or — for a *previously
+     * successful* compile — when [SKResourceRegistry.generation] has moved on since (an
+     * `EGLContext` loss; a lost context can't be fixed by recompiling the same already-bad GLSL, so
+     * a prior failure isn't retried just because the context was recreated). A failed
+     * compile/link (invalid user-supplied GLSL) falls back to the renderer's own program rather
+     * than crashing the render thread — see [SKShaderGpuState.compileFailed].
+     */
     private fun resolveProgram(
-        shader: SKShader?,
+        shader: SKShader,
         resourceRegistry: SKResourceRegistry,
+        masked: Boolean,
     ): SKProgramBinding {
-        if (shader == null) return defaultBinding
-        val state = shader.gpuState
+        val state = if (masked) shader.gpuState.masked else shader.gpuState
         val sourceChanged = state.compiledSource != shader.source
-        val contextLost = state.program != 0 && state.uploadedGeneration != resourceRegistry.generation
+        val contextLost = state.binding != null && state.uploadedGeneration != resourceRegistry.generation
         if (sourceChanged || contextLost) {
-            val binding = runCatching { linkBinding(compileProgram(VERTEX_SHADER_SOURCE, shader.source)) }.getOrNull()
+            val source = if (masked) maskedSource(shader.source) else shader.source
+            state.binding = runCatching { linkBinding(compileProgram(VERTEX_SHADER_SOURCE, source)) }.getOrNull()
             state.compiledSource = shader.source
             state.uploadedGeneration = resourceRegistry.generation
-            state.compileFailed = binding == null
-            state.program = binding?.program ?: 0
-            state.positionAttrib = binding?.positionAttrib ?: 0
-            state.texCoordAttrib = binding?.texCoordAttrib ?: 0
-            state.colorAttrib = binding?.colorAttrib ?: 0
-            state.mvpUniform = binding?.mvpUniform ?: 0
-            state.textureUniform = binding?.textureUniform ?: 0
+            state.compileFailed = state.binding == null
         }
-        if (state.compileFailed) return defaultBinding
-        return SKProgramBinding(
-            state.program,
-            state.positionAttrib,
-            state.texCoordAttrib,
-            state.colorAttrib,
-            state.mvpUniform,
-            state.textureUniform,
-        )
+        return state.binding ?: if (masked) maskBinding else defaultBinding
     }
 
     /**
@@ -424,8 +617,9 @@ internal class SKSceneRenderer {
 
 /**
  * Groups the run of consecutive commands, starting at [startIndex], sharing a texture, blend
- * mode, clip rect, and [SKRenderCommand.shader] (by reference — a run draws with exactly one
- * linked GL program, so a shader change always starts a new run, same as a texture change does).
+ * mode, mask, way of covering a mask, and [SKRenderCommand.shader] (by reference — a run draws
+ * with exactly one linked GL program, so a shader change always starts a new run, same as a
+ * texture change does).
  */
 private fun takeRun(
     commands: List<SKRenderCommand>,
@@ -436,7 +630,8 @@ private fun takeRun(
     fun batchesWithFirst(command: SKRenderCommand) =
         command.texture === first.texture &&
             command.blendMode == first.blendMode &&
-            command.clipRect == first.clipRect &&
+            command.mask === first.mask &&
+            command.masksByThreshold == first.masksByThreshold &&
             command.shader === first.shader
     var end = startIndex + 1
     while (end < commands.size && batchesWithFirst(commands[end])) {
@@ -450,7 +645,7 @@ private fun takeRun(
  * render command vertices — mapped through [projection] into the `glViewport` at
  * [viewportOffset] of [viewportSize], in `glScissor`'s window-pixel, bottom-left-origin
  * coordinates (the scissor box, unlike the vertices, isn't moved by the viewport). `null`
- * disables scissoring. For [SKCropNode] and transition panels.
+ * disables scissoring. For transition panels.
  */
 private fun applyScissor(
     clipRect: Rect?,
@@ -474,25 +669,6 @@ private fun applyScissor(
     GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
     GLES20.glScissor(x.toInt(), y.toInt(), width.toInt().coerceAtLeast(0), height.toInt().coerceAtLeast(0))
 }
-
-/**
- * [ownClip] (an [SKRenderCommand]'s own, possibly-`null`, [SKCropNode]-derived clip) intersected
- * with [outerClip] (a whole-`draw`-call clip — see `SKTransitionLayers.kt`'s [SKTransitionSplit]).
- * Not `ownClip?.intersection(outerClip) ?: outerClip`: that would (wrongly) fall back to
- * [outerClip] even when [ownClip] and [outerClip] genuinely don't overlap, instead of drawing
- * nothing — the same trap [SKRenderCommandList.kt]'s nested-crop-node clipping already avoids.
- * A non-`null`-but-empty intersection is represented as a zero-area rect (which `glScissor`
- * naturally renders as "nothing"), rather than `null` ("unclipped").
- */
-private fun combinedClip(
-    ownClip: Rect?,
-    outerClip: Rect?,
-): Rect? =
-    when {
-        outerClip == null -> ownClip
-        ownClip == null -> outerClip
-        else -> ownClip.intersection(outerClip) ?: Rect(0f, 0f, 0f, 0f)
-    }
 
 private fun appendCommand(
     buffer: FloatBuffer,
@@ -529,6 +705,10 @@ private fun linkBinding(program: Int): SKProgramBinding =
         colorAttrib = GLES20.glGetAttribLocation(program, "a_Color"),
         mvpUniform = GLES20.glGetUniformLocation(program, "u_MVP"),
         textureUniform = GLES20.glGetUniformLocation(program, "u_Texture"),
+        maskUniform = GLES20.glGetUniformLocation(program, "sk_Mask"),
+        maskSizeUniform = GLES20.glGetUniformLocation(program, "sk_MaskSize"),
+        maskedUniform = GLES20.glGetUniformLocation(program, "sk_Masked"),
+        maskPassUniform = GLES20.glGetUniformLocation(program, "sk_MaskPass"),
     )
 
 private fun compileProgram(
