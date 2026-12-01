@@ -1,5 +1,6 @@
 package jp.co.bitz.spritekit
 
+import android.graphics.Color
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -262,18 +263,48 @@ class SKRenderCommandListTest {
         )
     }
 
+    private fun red(size: Float = 60f) = SKSpriteNode(color = Color.RED, size = Vector2(size, size))
+
+    private fun positions(command: SKRenderCommand) = command.vertices.map { it.position }.toSet()
+
     @Test
-    fun `a crop node with no maskNode produces no commands for its subtree`() {
+    fun `a crop node without a maskNode crops nothing`() {
         val scene = SKScene(size = Vector2(100f, 100f))
         val crop = SKCropNode()
         scene.addChild(crop)
         crop.addChild(SKSpriteNode(size = Vector2(4f, 2f)))
 
-        assertTrue(buildRenderCommands(scene).isEmpty())
+        assertNull(buildRenderCommands(scene).single().mask)
     }
 
     @Test
-    fun `a crop node's maskNode is not rendered a second time as ordinary content`() {
+    fun `a crop node's children are masked by its maskNode placed in the crop node's space`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val crop = SKCropNode().apply { position = Vector2(100f, 100f) }
+        scene.addChild(crop)
+        // Parented elsewhere, the mask is still placed by its own position in the crop node's space.
+        val elsewhere = SKNode().apply { position = Vector2(50f, 50f) }
+        scene.addChild(elsewhere)
+        val mask = SKSpriteNode(size = Vector2(10f, 10f)).apply { position = Vector2(5f, 0f) }
+        elsewhere.addChild(mask)
+        crop.maskNode = mask
+        crop.addChild(red())
+
+        val commands = buildRenderCommands(scene)
+        val content = commands.single { it.color.r == 1f && it.color.g == 0f }
+        val maskCommand = content.mask!!.commands.single()
+        assertEquals(
+            setOf(Vector2(100f, 95f), Vector2(110f, 95f), Vector2(110f, 105f), Vector2(100f, 105f)),
+            positions(maskCommand),
+        )
+        assertTrue(maskCommand.masksByThreshold)
+        assertNull(content.mask!!.parent)
+        // ...and drawn where it is, too.
+        assertTrue(commands.any { it.mask == null && Vector2(60f, 55f) in positions(it) })
+    }
+
+    @Test
+    fun `a maskNode that's also a child is drawn as content too`() {
         val scene = SKScene(size = Vector2(100f, 100f))
         val crop = SKCropNode()
         scene.addChild(crop)
@@ -281,62 +312,83 @@ class SKRenderCommandListTest {
         crop.maskNode = mask
         crop.addChild(mask)
 
+        val command = buildRenderCommands(scene).single()
+        assertEquals(positions(command), positions(command.mask!!.commands.single()))
+    }
+
+    @Test
+    fun `the mask's own alpha and visibility apply but not its parent's`() {
+        val scene = SKScene(size = Vector2(100f, 100f))
+        val crop = SKCropNode()
+        scene.addChild(crop)
+        val holder = SKNode().apply { alpha = 0.5f }
+        scene.addChild(holder)
+        val mask = SKSpriteNode(size = Vector2(10f, 10f)).apply { alpha = 0.25f }
+        holder.addChild(mask)
+        crop.maskNode = mask
+        crop.addChild(red())
+
+        assertEquals(0.25f, buildRenderCommands(scene).single { it.mask != null }.mask!!.commands.single().color.a)
+
+        mask.isHidden = true
+        assertTrue(buildRenderCommands(scene).none { it.mask != null || it.color.r == 1f && it.color.g == 0f })
+    }
+
+    @Test
+    fun `a mask that draws nothing hides the crop node's children`() {
+        val scene = SKScene(size = Vector2(100f, 100f))
+        val crop = SKCropNode().apply { maskNode = SKNode() }
+        scene.addChild(crop)
+        crop.addChild(red())
+
         assertTrue(buildRenderCommands(scene).isEmpty())
     }
 
     @Test
-    fun `a crop node clips its descendants' commands to the maskNode's bounding box`() {
+    fun `nested crop nodes' masks are drawn within the enclosing mask`() {
         val scene = SKScene(size = Vector2(100f, 100f))
-        val crop = SKCropNode()
+        val outer = SKCropNode().apply { maskNode = SKSpriteNode(size = Vector2(20f, 20f)) }
+        scene.addChild(outer)
+        val inner = SKCropNode().apply { maskNode = SKSpriteNode(size = Vector2(6f, 6f)) }
+        outer.addChild(inner)
+        inner.addChild(red(1f))
+
+        val innerMask = buildRenderCommands(scene).single().mask!!
+        val outerMask = innerMask.parent!!
+        assertNull(outerMask.parent)
+        assertSame(outerMask, innerMask.commands.single().mask)
+        assertNull(outerMask.commands.single().mask)
+    }
+
+    @Test
+    fun `a crop node's children are drawn at its place in the order`() {
+        val scene = SKScene(size = Vector2(100f, 100f))
+        val crop = SKCropNode().apply { maskNode = SKSpriteNode(size = Vector2(40f, 40f)) }
         scene.addChild(crop)
-        val mask = SKSpriteNode(size = Vector2(10f, 10f)) // default anchorPoint (0.5,0.5) -> bounds (-5,-5)-(5,5)
-        crop.maskNode = mask
-        crop.addChild(mask)
-        crop.addChild(SKSpriteNode(size = Vector2(2f, 2f)))
+        crop.addChild(red().apply { zPosition = 10f })
+        crop.addChild(SKSpriteNode(color = Color.BLUE, size = Vector2(4f, 4f)).apply { zPosition = 1f })
+        scene.addChild(SKSpriteNode(color = Color.GREEN, size = Vector2(20f, 20f)).apply { zPosition = 5f })
 
-        val command = buildRenderCommands(scene).single() // only the plain sprite -- the mask itself isn't rendered
-
-        assertEquals(Rect(-5f, -5f, 5f, 5f), command.clipRect)
+        // The green sibling (z 5) draws over the crop node's red child (z 10); inside the crop
+        // node, z still orders its children.
+        assertEquals(
+            listOf(Color.BLUE, Color.RED, Color.GREEN).map { Triple(redOf(it), greenOf(it), blueOf(it)) },
+            buildRenderCommands(scene).map { Triple(it.color.r, it.color.g, it.color.b) },
+        )
     }
 
     @Test
-    fun `nested crop nodes intersect their clip rects`() {
+    fun `a crop node's own alpha doesn't apply to its children unless it's zero`() {
         val scene = SKScene(size = Vector2(100f, 100f))
-        val outer = SKCropNode()
-        scene.addChild(outer)
-        val outerMask = SKSpriteNode(size = Vector2(20f, 20f)) // bounds (-10,-10)-(10,10)
-        outer.maskNode = outerMask
-        outer.addChild(outerMask)
+        val parent = SKNode().apply { alpha = 0.5f }
+        scene.addChild(parent)
+        val crop = SKCropNode().apply { alpha = 0.5f }
+        parent.addChild(crop)
+        crop.addChild(red())
 
-        val inner = SKCropNode()
-        outer.addChild(inner)
-        val innerMask = SKSpriteNode(size = Vector2(6f, 6f)) // bounds (-3,-3)-(3,3), fully inside outer's
-        inner.maskNode = innerMask
-        inner.addChild(innerMask)
-        inner.addChild(SKSpriteNode(size = Vector2(1f, 1f)))
+        assertEquals(0.5f, buildRenderCommands(scene).single().color.a)
 
-        val command = buildRenderCommands(scene).single()
-
-        assertEquals(Rect(-3f, -3f, 3f, 3f), command.clipRect) // narrowed to the inner (smaller) mask
-    }
-
-    @Test
-    fun `nested crop nodes whose masks don't overlap render nothing`() {
-        val scene = SKScene(size = Vector2(100f, 100f))
-        val outer = SKCropNode()
-        scene.addChild(outer)
-        val outerMask = SKSpriteNode(size = Vector2(10f, 10f)).apply { position = Vector2(-50f, -50f) }
-        outer.maskNode = outerMask
-        outer.addChild(outerMask)
-
-        val inner = SKCropNode()
-        outer.addChild(inner)
-        // Nowhere near outerMask's bounds -- the two masks don't overlap at all.
-        val innerMask = SKSpriteNode(size = Vector2(10f, 10f)).apply { position = Vector2(50f, 50f) }
-        inner.maskNode = innerMask
-        inner.addChild(innerMask)
-        inner.addChild(SKSpriteNode(size = Vector2(1f, 1f)))
-
+        crop.alpha = 0f
         assertTrue(buildRenderCommands(scene).isEmpty())
     }
 

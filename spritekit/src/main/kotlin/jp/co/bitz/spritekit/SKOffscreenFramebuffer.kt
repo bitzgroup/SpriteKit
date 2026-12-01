@@ -14,8 +14,11 @@ internal class SKOffscreenFramebuffer(
     val width: Int,
     val height: Int,
 ) {
-    private val framebuffer: Int
-    private val texture: Int
+    /** The GL framebuffer's name. */
+    val framebuffer: Int
+
+    /** The GL name of the texture it draws into. */
+    val texture: Int
 
     init {
         val ids = IntArray(1)

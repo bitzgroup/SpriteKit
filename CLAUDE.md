@@ -45,7 +45,7 @@ back to the default program rather than crashing the render thread; ships with o
 tile maps: `SKTileSetType`) are complete — the internal
 renderer (`SKSceneRenderer`) draws sprites/labels/shapes/particles/tile maps through one
 generalized triangle-list pipeline,
-camera-relative and crop-clipped via `glScissor` when applicable. See
+camera-relative, with `SKCropNode` content masked per pixel by an offscreen mask framebuffer. See
 [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full phase-by-phase plan and progress checklist, and
 [`docs/PARITY_GAP_PLAN.md`](docs/PARITY_GAP_PLAN.md) for the post-roadmap Apple-parity gap list and
 which of its items have landed.

@@ -474,10 +474,19 @@ categories recur throughout and are called out once here rather than per item:
 - **`SKEffectNode.filter`** (Core Image) isn't implemented — no Android equivalent.
   `shouldEnableEffects`/`shouldRasterize`/`shouldCenterFilter` are stored for API parity but have
   no observable effect without a filter.
-- **`SKCropNode` clips to `maskNode`'s bounding box**, via `glScissor` — not true per-pixel alpha
-  masking. A non-rectangular or partially-transparent mask (e.g. a circular `SKShapeNode`) clips
-  to its rectangular bounds, not its actual silhouette. Nested crop nodes still intersect
-  correctly (each narrows the inherited clip rect further).
+- **`SKCropNode` masks per pixel, as Apple's does** (since 0.5.0, recorded on iOS/tvOS
+  simulators). Its children show in proportion to what `maskNode` covers: a sprite (or other
+  textured node) covers wholly wherever its alpha reaches 0.05, a shape by its alpha. The mask is
+  placed by its own transform in the crop node's space, wherever it is in the tree, with its own
+  alpha but not its ancestors'; a mask that's also a child is drawn as content too. Without a mask
+  nothing is cropped; a hidden mask or one that draws nothing hides the children. The children
+  draw together at the crop node's place in the draw order, blending with what's beneath them,
+  and the crop node's own alpha doesn't apply to them (though `0` hides them). Before 0.5.0 the
+  port clipped to the mask's bounding box, hid the children without a mask, and didn't draw a
+  mask that was also a child.
+  - A custom `SKShader` drawn under a crop node is compiled a second time with its `main` renamed
+    and a new `main` applying the mask, so its source must not declare `sk_userMain`, `sk_Mask` or
+    `sk_MaskSize`.
 - **`SKCameraNode.containsNode`/`containedNodeSet`** approximate the camera's viewport as
   `SKScene.size` centered on the camera — they don't account for `SKScene.scaleMode`'s letterbox/crop
   adjustment against the presenting `SKView`'s actual aspect ratio, since a node has no way to
@@ -824,8 +833,8 @@ categories recur throughout and are called out once here rather than per item:
   content outside the scene's `(0, 0)..size` rect — routine once an `SKCameraNode` pans or the
   content is centered on the origin — were silently dropped, and a scene-level tap handler simply
   never fired there.)
-- **`SKCropNode` clipping isn't considered during hit-testing** — a touch can still reach a node
-  positioned somewhere an ancestor crop node would actually clip it from view.
+- **`SKCropNode` cropping isn't considered during hit-testing**, as on Apple (verified on iOS/tvOS
+  simulators): a touch can still reach a node where an ancestor crop node hides it.
 - **A touch is hit-tested once, on `touchesBegan`**, then delivered to that same node for
   `touchesMoved`/`touchesEnded`/`touchesCancelled` regardless of where the pointer travels
   afterward (tracked per pointer ID), matching Apple's documented tracking behavior — not

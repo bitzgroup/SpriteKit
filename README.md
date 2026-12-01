@@ -191,8 +191,8 @@ scene.addChild(camera)
 scene.camera = camera
 camera.run(SKAction.moveTo(player.position, duration = 0.3.seconds))
 
-val mask = SKShapeNode(path = viewportPath)
-val cropped = SKCropNode(maskNode = mask).apply { addChild(mask) }
+// Children show only where the mask draws: a sprite wherever it's visible, a shape by its alpha.
+val cropped = SKCropNode(maskNode = SKShapeNode(path = viewportPath).apply { fillColor = Color.WHITE })
 ```
 
 ### Constraints
