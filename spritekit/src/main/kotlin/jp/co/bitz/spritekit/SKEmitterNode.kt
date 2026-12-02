@@ -153,6 +153,13 @@ public class SKEmitterNode : SKNode() {
     public var particleBlendMode: SKBlendMode = SKBlendMode.Alpha
 
     /**
+     * A custom fragment shader every particle draws with — `null` (the default) draws them
+     * normally. Its `v_tex_coord` spans each particle's texture and `v_color_mix` is the particle's
+     * color and alpha. See `SKShader.kt`.
+     */
+    public var shader: SKShader? = null
+
+    /**
      * A new particle's z-position, added to this node's own effective one: it orders particles
      * against other nodes.
      */
@@ -237,6 +244,7 @@ public class SKEmitterNode : SKNode() {
         target.particleColorBlendFactorSequence = particleColorBlendFactorSequence
         target.particleColorSequence = particleColorSequence
         target.particleBlendMode = particleBlendMode
+        target.shader = shader
         target.particleZPosition = particleZPosition
         target.particleZPositionRange = particleZPositionRange
         target.particleZPositionSpeed = particleZPositionSpeed

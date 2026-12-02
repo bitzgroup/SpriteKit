@@ -90,6 +90,111 @@ private const val MASKED_MAIN_SOURCE = """
 /** [source], a custom [SKShader]'s, drawing under an [SKCropNode]'s mask. */
 private fun maskedSource(source: String): String = USER_MAIN.replace(source, "void sk_userMain()") + MASKED_MAIN_SOURCE
 
+/**
+ * The vertex shader a custom [SKShader] is drawn with: [VERTEX_SHADER_SOURCE]'s outputs, plus what
+ * [SHADER_PRELUDE_SOURCE] reads under its own names and each of [attributes] under its name.
+ */
+private fun shaderVertexSource(attributes: List<SKAttribute>): String =
+    buildString {
+        appendLine(
+            """
+            uniform mat4 u_MVP;
+            attribute vec2 a_Position;
+            attribute vec2 a_TexCoord;
+            attribute vec4 a_Color;
+            attribute vec2 a_Path;
+            varying vec2 v_TexCoord;
+            varying vec4 v_Color;
+            varying vec2 sk_TexCoord;
+            varying vec4 sk_Color;
+            varying vec2 sk_Path;
+            """.trimIndent(),
+        )
+        for ((index, attribute) in attributes.withIndex()) {
+            appendLine("attribute ${glslType(attribute.type)} sk_Attribute$index;")
+            appendLine("varying ${glslType(attribute.type)} ${attribute.name};")
+        }
+        appendLine("void main() {")
+        appendLine("    gl_Position = u_MVP * vec4(a_Position, 0.0, 1.0);")
+        appendLine("    v_TexCoord = a_TexCoord;")
+        appendLine("    v_Color = a_Color;")
+        appendLine("    sk_TexCoord = a_TexCoord;")
+        appendLine("    sk_Color = a_Color;")
+        appendLine("    sk_Path = a_Path;")
+        for ((index, attribute) in attributes.withIndex()) appendLine("    ${attribute.name} = sk_Attribute$index;")
+        appendLine("}")
+    }
+
+/**
+ * Put before a custom [SKShader]'s source: Apple's built-in symbols, under its names, plus a
+ * default precision (high where available, as path distances run into the hundreds).
+ */
+private const val SHADER_PRELUDE_SOURCE = """
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    uniform sampler2D sk_Texture;
+    uniform float sk_Time;
+    varying vec2 sk_TexCoord;
+    varying vec4 sk_Color;
+    varying vec2 sk_Path;
+    #define u_texture sk_Texture
+    #define u_time sk_Time
+    #define v_tex_coord sk_TexCoord
+    #define v_color_mix sk_Color
+    #define v_path_distance sk_Path.x
+    #define u_path_length sk_Path.y
+    vec4 SKDefaultShading() {
+        return texture2D(sk_Texture, sk_TexCoord) * sk_Color;
+    }
+"""
+
+/** A `#version` directive, which has to stay first when [SHADER_PRELUDE_SOURCE] is put before a source. */
+private val VERSION_DIRECTIVE = Regex("""^\s*#version[^\n]*\n""")
+
+/**
+ * The fragment shader a custom [SKShader] is drawn with: its source, after [SHADER_PRELUDE_SOURCE]
+ * and a declaration of each of its uniforms and attributes the source doesn't declare itself —
+ * Apple declares them for it.
+ */
+private fun shaderFragmentSource(shader: SKShader): String {
+    val version = VERSION_DIRECTIVE.find(shader.source)?.value.orEmpty()
+    val source = shader.source.removePrefix(version)
+    return buildString {
+        append(version)
+        append(SHADER_PRELUDE_SOURCE)
+        for ((name, type) in shaderDeclarations(shader)) {
+            val qualifier = if (shader.attributes.any { it.name == name }) "varying" else "uniform"
+            if (!Regex("""\b$qualifier\s+(\w+\s+)*$name\b""").containsMatchIn(source)) {
+                appendLine("$qualifier $type $name;")
+            }
+        }
+        append(source)
+    }
+}
+
+/**
+ * Each of [shader]'s uniforms and attributes, by name, with its GLSL type — what its program is
+ * compiled for, besides its source.
+ */
+internal fun shaderDeclarations(shader: SKShader): List<Pair<String, String>> =
+    shader.uniforms.map { it.name to glslType(it.value) } + shader.attributes.map { it.name to glslType(it.type) }
+
+private fun glslType(value: SKUniformValue): String =
+    when (value) {
+        is SKUniformValue.FloatValue -> "float"
+        is SKUniformValue.Vector2Value -> "vec2"
+        is SKUniformValue.TextureValue -> "sampler2D"
+    }
+
+private fun glslType(type: SKAttributeType): String =
+    when (type) {
+        SKAttributeType.Float -> "float"
+        SKAttributeType.VectorFloat2 -> "vec2"
+    }
+
 /** The texture unit a mask is sampled from: the last one GLES 2.0 guarantees a fragment shader. */
 private const val MASK_TEXTURE_UNIT = 7
 
@@ -97,7 +202,7 @@ private const val MASK_PASS_NONE = 0f
 private const val MASK_PASS_THRESHOLD = 1f
 private const val MASK_PASS_ALPHA = 2f
 
-private const val FLOATS_PER_VERTEX = 8 // position(2) + texCoord(2) + color(4)
+private const val FLOATS_PER_VERTEX = 10 // position(2) + texCoord(2) + color(4) + path(2)
 private const val BYTES_PER_FLOAT = 4
 private const val VERTICES_PER_QUAD = 6
 
@@ -107,7 +212,8 @@ private const val VERTICES_PER_QUAD = 6
  * (lazily-compiled by [SKSceneRenderer.resolveProgram]). Locations vary per linked program even
  * when the attribute/uniform *names* are shared, so every run resolves and binds its own, rather
  * than assuming the default program's locations apply everywhere. A mask uniform a program doesn't
- * declare is `-1`.
+ * declare is `-1`, and so is an attribute: a custom shader's [attributes] follow the vertex's own
+ * floats, one location each.
  */
 @Suppress("LongParameterList")
 internal class SKProgramBinding(
@@ -115,13 +221,21 @@ internal class SKProgramBinding(
     val positionAttrib: Int,
     val texCoordAttrib: Int,
     val colorAttrib: Int,
+    val pathAttrib: Int,
     val mvpUniform: Int,
     val textureUniform: Int,
+    val builtInTextureUniform: Int,
+    val timeUniform: Int,
     val maskUniform: Int,
     val maskSizeUniform: Int,
     val maskedUniform: Int,
     val maskPassUniform: Int,
-)
+    val attributes: List<SKAttribute> = emptyList(),
+    val attributeLocations: IntArray = IntArray(0),
+) {
+    /** How many floats each vertex has: the base ones, then every attribute's. */
+    val floatsPerVertex: Int = FLOATS_PER_VERTEX + attributes.sumOf { it.type.componentCount }
+}
 
 /**
  * Where one [SKSceneRenderer] call draws: a framebuffer of [width]x[height] pixels (`0`, the view's
@@ -178,7 +292,10 @@ internal class SKSceneRenderer {
     /** The framebuffers masks are drawn into, by [maskSlot]. */
     private val maskFramebuffers = mutableListOf<SKOffscreenFramebuffer?>()
     private val mvpMatrix = FloatArray(16)
-    private var vertexBuffer = allocateVertexBuffer(64)
+    private var vertexBuffer = allocateVertexBuffer(64 * FLOATS_PER_VERTEX)
+
+    /** When this renderer started, which a shader's `u_time` counts seconds from. */
+    private val startNanos = System.nanoTime()
 
     /** (Re)compiles the shader program and the fallback white texture. Call from `onSurfaceCreated`. */
     fun onSurfaceCreated() {
@@ -421,13 +538,14 @@ internal class SKSceneRenderer {
             }
         GLES20.glUseProgram(binding.program)
         GLES20.glUniformMatrix4fv(binding.mvpUniform, 1, false, mvpMatrix, 0)
-        GLES20.glEnableVertexAttribArray(binding.positionAttrib)
-        GLES20.glEnableVertexAttribArray(binding.texCoordAttrib)
-        GLES20.glEnableVertexAttribArray(binding.colorAttrib)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId(first.texture, resourceRegistry))
         GLES20.glUniform1i(binding.textureUniform, 0)
+        if (binding.builtInTextureUniform >= 0) GLES20.glUniform1i(binding.builtInTextureUniform, 0)
+        if (binding.timeUniform >= 0) {
+            GLES20.glUniform1f(binding.timeUniform, (System.nanoTime() - startNanos) / NANOS_PER_SECOND)
+        }
         bindCustomUniforms(if (maskPass) null else first.shader, binding.program, resourceRegistry)
         bindMask(
             binding,
@@ -443,24 +561,48 @@ internal class SKSceneRenderer {
         )
 
         val vertexCount = run.sumOf { it.vertices.size }
-        val buffer = ensureCapacity(vertexCount)
+        val locations = uploadVertices(run, binding, target.globalAlpha)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+        for (location in locations) GLES20.glDisableVertexAttribArray(location)
+    }
+
+    /**
+     * Fills the vertex buffer with [run]'s vertices and points [binding]'s attributes into it,
+     * returning the attribute locations it enabled.
+     */
+    private fun uploadVertices(
+        run: List<SKRenderCommand>,
+        binding: SKProgramBinding,
+        globalAlpha: Float,
+    ): List<Int> {
+        val buffer = ensureCapacity(run.sumOf { it.vertices.size } * binding.floatsPerVertex)
         buffer.clear()
-        for (command in run) appendCommand(buffer, command, target.globalAlpha)
+        for (command in run) appendCommand(buffer, command, globalAlpha, binding.attributes)
         buffer.flip()
 
-        val stride = FLOATS_PER_VERTEX * BYTES_PER_FLOAT
-        buffer.position(0)
-        GLES20.glVertexAttribPointer(binding.positionAttrib, 2, GLES20.GL_FLOAT, false, stride, buffer)
-        buffer.position(2)
-        GLES20.glVertexAttribPointer(binding.texCoordAttrib, 2, GLES20.GL_FLOAT, false, stride, buffer)
-        buffer.position(4)
-        GLES20.glVertexAttribPointer(binding.colorAttrib, 4, GLES20.GL_FLOAT, false, stride, buffer)
-
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
-
-        GLES20.glDisableVertexAttribArray(binding.positionAttrib)
-        GLES20.glDisableVertexAttribArray(binding.texCoordAttrib)
-        GLES20.glDisableVertexAttribArray(binding.colorAttrib)
+        val pointers =
+            mutableListOf(
+                binding.positionAttrib to 2,
+                binding.texCoordAttrib to 2,
+                binding.colorAttrib to 4,
+                binding.pathAttrib to 2,
+            )
+        for ((index, attribute) in binding.attributes.withIndex()) {
+            pointers += binding.attributeLocations[index] to attribute.type.componentCount
+        }
+        val stride = binding.floatsPerVertex * BYTES_PER_FLOAT
+        var offset = 0
+        val enabled = mutableListOf<Int>()
+        for ((location, size) in pointers) {
+            if (location >= 0) {
+                buffer.position(offset)
+                GLES20.glEnableVertexAttribArray(location)
+                GLES20.glVertexAttribPointer(location, size, GLES20.GL_FLOAT, false, stride, buffer)
+                enabled += location
+            }
+            offset += size
+        }
+        return enabled
     }
 
     /**
@@ -492,10 +634,11 @@ internal class SKSceneRenderer {
     /**
      * The [SKProgramBinding] to draw a run of commands sharing [shader] with: [shader]'s own
      * program, or with [masked] its variant applying a mask ([MASKED_MAIN_SOURCE]). Recompiled when
-     * [SKShader.source] itself was edited in place since the last attempt, or — for a *previously
-     * successful* compile — when [SKResourceRegistry.generation] has moved on since (an
-     * `EGLContext` loss; a lost context can't be fixed by recompiling the same already-bad GLSL, so
-     * a prior failure isn't retried just because the context was recreated). A failed
+     * [SKShader.source], or the names or types of its uniforms or attributes, changed since the
+     * last attempt, or — for a *previously successful* compile — when
+     * [SKResourceRegistry.generation] has moved on since (an `EGLContext` loss; a lost context
+     * can't be fixed by recompiling the same already-bad GLSL, so a prior failure isn't retried
+     * just because the context was recreated). A failed
      * compile/link (invalid user-supplied GLSL) falls back to the renderer's own program rather
      * than crashing the render thread — see [SKShaderGpuState.compileFailed].
      */
@@ -505,12 +648,17 @@ internal class SKSceneRenderer {
         masked: Boolean,
     ): SKProgramBinding {
         val state = if (masked) shader.gpuState.masked else shader.gpuState
-        val sourceChanged = state.compiledSource != shader.source
+        val declarations = shaderDeclarations(shader)
+        val sourceChanged = state.compiledSource != shader.source || state.compiledDeclarations != declarations
         val contextLost = state.binding != null && state.uploadedGeneration != resourceRegistry.generation
         if (sourceChanged || contextLost) {
-            val source = if (masked) maskedSource(shader.source) else shader.source
-            state.binding = runCatching { linkBinding(compileProgram(VERTEX_SHADER_SOURCE, source)) }.getOrNull()
+            val fragment = shaderFragmentSource(shader).let { if (masked) maskedSource(it) else it }
+            val vertex = shaderVertexSource(shader.attributes)
+            val declared = shader.attributes.toList()
+            state.binding =
+                runCatching { linkBinding(compileProgram(vertex, fragment), declared) }.getOrNull()
             state.compiledSource = shader.source
+            state.compiledDeclarations = declarations
             state.uploadedGeneration = resourceRegistry.generation
             state.compileFailed = state.binding == null
         }
@@ -578,7 +726,21 @@ internal class SKSceneRenderer {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, filter)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, texture.bitmap, 0)
+        // Bottom row first, so texture coordinates grow up the image, as Apple's do — what a
+        // shader's `v_tex_coord` (and a texture it samples by its own coordinates) expects.
+        val bitmap = texture.bitmap
+        val flipped =
+            Bitmap.createBitmap(
+                bitmap,
+                0,
+                0,
+                bitmap.width,
+                bitmap.height,
+                android.graphics.Matrix().apply { preScale(1f, -1f) },
+                false,
+            )
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, flipped, 0)
+        if (flipped !== bitmap) flipped.recycle()
         state.uploadedGeneration = resourceRegistry.generation
     }
 
@@ -607,10 +769,8 @@ internal class SKSceneRenderer {
         return ids[0]
     }
 
-    private fun ensureCapacity(vertexCount: Int): FloatBuffer {
-        if (vertexBuffer.capacity() < vertexCount * FLOATS_PER_VERTEX) {
-            vertexBuffer = allocateVertexBuffer(vertexCount)
-        }
+    private fun ensureCapacity(floatCount: Int): FloatBuffer {
+        if (vertexBuffer.capacity() < floatCount) vertexBuffer = allocateVertexBuffer(floatCount)
         return vertexBuffer
     }
 }
@@ -670,18 +830,32 @@ private fun applyScissor(
     GLES20.glScissor(x.toInt(), y.toInt(), width.toInt().coerceAtLeast(0), height.toInt().coerceAtLeast(0))
 }
 
+/**
+ * Appends [command]'s vertices to [buffer]: position, texture coordinates (`v` flipped to grow up
+ * the image, as textures are uploaded), color, path distance and length, then the command's value
+ * for each of [attributes] (zeros where it has none).
+ */
 private fun appendCommand(
     buffer: FloatBuffer,
     command: SKRenderCommand,
     globalAlpha: Float,
+    attributes: List<SKAttribute>,
 ) {
+    val values = attributes.map { command.attributeValues[it.name]?.components }
     // Premultiplied, like the textures `GLUtils.texImage2D` uploads from Android's premultiplied
     // bitmaps, so `texture * color` is the premultiplied color every blend mode composites.
     for (vertex in command.vertices) {
         val alpha = command.color.a * vertex.alpha * globalAlpha
         buffer.put(vertex.position.x).put(vertex.position.y)
-        buffer.put(vertex.u).put(vertex.v)
+        buffer.put(vertex.u).put(1f - vertex.v)
         buffer.put(command.color.r * alpha).put(command.color.g * alpha).put(command.color.b * alpha).put(alpha)
+        buffer.put(vertex.pathDistance).put(command.pathLength)
+        for ((index, attribute) in attributes.withIndex()) {
+            val components = values[index]
+            for (component in 0 until attribute.type.componentCount) {
+                buffer.put(components?.getOrNull(component) ?: 0f)
+            }
+        }
     }
 }
 
@@ -696,19 +870,30 @@ private fun applyBlendMode(blendMode: SKBlendMode) {
     )
 }
 
-/** Looks up [program]'s attribute/uniform locations under the names both the default and every custom shader share. */
-private fun linkBinding(program: Int): SKProgramBinding =
+/**
+ * Looks up [program]'s attribute/uniform locations under the names both the default and every
+ * custom shader share, plus each of a custom shader's [attributes] ([shaderVertexSource]).
+ */
+private fun linkBinding(
+    program: Int,
+    attributes: List<SKAttribute> = emptyList(),
+): SKProgramBinding =
     SKProgramBinding(
         program = program,
         positionAttrib = GLES20.glGetAttribLocation(program, "a_Position"),
         texCoordAttrib = GLES20.glGetAttribLocation(program, "a_TexCoord"),
         colorAttrib = GLES20.glGetAttribLocation(program, "a_Color"),
+        pathAttrib = GLES20.glGetAttribLocation(program, "a_Path"),
         mvpUniform = GLES20.glGetUniformLocation(program, "u_MVP"),
         textureUniform = GLES20.glGetUniformLocation(program, "u_Texture"),
+        builtInTextureUniform = GLES20.glGetUniformLocation(program, "sk_Texture"),
+        timeUniform = GLES20.glGetUniformLocation(program, "sk_Time"),
         maskUniform = GLES20.glGetUniformLocation(program, "sk_Mask"),
         maskSizeUniform = GLES20.glGetUniformLocation(program, "sk_MaskSize"),
         maskedUniform = GLES20.glGetUniformLocation(program, "sk_Masked"),
         maskPassUniform = GLES20.glGetUniformLocation(program, "sk_MaskPass"),
+        attributes = attributes,
+        attributeLocations = IntArray(attributes.size) { GLES20.glGetAttribLocation(program, "sk_Attribute$it") },
     )
 
 private fun compileProgram(
@@ -740,8 +925,10 @@ private fun compileShader(
     return shader
 }
 
-private fun allocateVertexBuffer(vertexCapacity: Int): FloatBuffer =
+private const val NANOS_PER_SECOND = 1_000_000_000f
+
+private fun allocateVertexBuffer(floatCapacity: Int): FloatBuffer =
     ByteBuffer
-        .allocateDirect(vertexCapacity * FLOATS_PER_VERTEX * BYTES_PER_FLOAT)
+        .allocateDirect(floatCapacity * BYTES_PER_FLOAT)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()

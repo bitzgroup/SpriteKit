@@ -707,7 +707,6 @@ categories recur throughout and are called out once here rather than per item:
     `particleZPositionSpeed` is accepted but changes nothing, as on Apple.
   - `particleAction` is accepted but runs on no particle: on simulators Apple's leaves every
     particle as it was (moves, scales, fades and colorizes alike).
-  - `shader` isn't implemented (shaders run on `SKSpriteNode` only).
 - **`SKKeyframeSequence` is generic and is given an `SKKeyframeInterpolator` for its value type**
   when it's created, rather than Apple's untyped (`[Any]`) version, which interpolates whatever
   numbers (`NSNumber`) and colors (`SKColor`) it holds and samples anything else as `nil`.
@@ -923,33 +922,48 @@ categories recur throughout and are called out once here rather than per item:
   player in the wrong state can't crash the render thread; there's no delegate/callback equivalent
   of Apple's own (rare) audio error reporting.
 
-## Shaders (`SKShader`, `SKUniform`)
+## Shaders (`SKShader`, `SKUniform`, `SKAttribute`)
 
-- Ships an extensibility hook plus one trivial built-in example rather than full
-  parity. Apple's shader-modifier snippet system (built-in symbols like `u_time`/`v_tex_coord`
-  auto-injected per node type) is not publicly specified beyond its observable effect and is
-  deferred, along with `SKAttribute` per-vertex custom attributes and `SKWarpGeometry` mesh warp
-  rendering. See `docs/ROADMAP.md`'s "Explicitly Out of Scope" section.
-- **`SKShader.source` is a complete GLSL ES fragment shader**, not an Apple-style modifier
-  snippet — since that snippet-injection system isn't publicly specified, this port compiles
-  `source` whole, in place of the renderer's default fragment shader, against the same
-  varyings/uniforms the default shader already exposes (`varying vec2 v_TexCoord`,
-  `varying vec4 v_Color`, `uniform sampler2D u_Texture`) plus every custom `SKUniform`. Both the
-  texture and `v_Color` are premultiplied, and so is the color a shader writes, as on Apple.
-- **Only `SKSpriteNode.shader` exists** — Apple also exposes `shader` on `SKShapeNode`,
-  `SKEmitterNode`, and `SKScene` (a whole-scene shader); none of those are ported yet, deferred
-  along with the rest of the advanced shader system.
+- **Apple's shader source works unchanged** (recorded on iOS/tvOS simulators by the sample app's
+  `SKShaderParityTests`): a `void main()` writing `gl_FragColor`, using Apple's built-in symbols
+  without declaring them — `u_texture`, `v_tex_coord`, `v_color_mix`, `u_time`, `u_path_length`,
+  `v_path_distance` and `SKDefaultShading()` — and its `SKUniform`s and `SKAttribute`s, which it
+  needn't declare either. As on Apple:
+  - the color written is drawn as is: premultiplied, and not multiplied by the node's alpha again;
+  - `u_texture` and `v_color_mix` are premultiplied, and `SKDefaultShading()` is the color the node
+    would draw without a shader;
+  - `v_tex_coord` grows right and up from the texture's bottom left, in a sprite's whole texture
+    even for a sub-texture, across a fill's bounding box, and across each particle;
+  - a stroke's `u_path_length` is the path's length and `v_path_distance` how far along it a pixel
+    is, from the path's start; a fill's `u_path_length` is `0`;
+  - a shader that fails to compile draws the node as if it had none.
+
+  To give a texture a shader samples by its own coordinates Apple's orientation, every texture is
+  uploaded bottom row first; before 0.5.0, `v_TexCoord` grew down the image.
+- **Shaders can be set on `SKSpriteNode.shader`, `SKShapeNode.fillShader`/`strokeShader` and
+  `SKEmitterNode.shader`.** `SKScene.shader` isn't implemented: on Apple it applies to the whole
+  scene, background included, only with `shouldEnableEffects` set, which needs the effect-node
+  rendering this port doesn't have yet (see `SKEffectNode` above).
+- **`u_time` counts seconds from when the view's renderer started**, while it draws.
+- **The built-in symbols are macros for names starting with `sk_`** (`sk_Texture`, `sk_TexCoord`,
+  `sk_Color`, `sk_Path`, `sk_Time`, `sk_AttributeN`), which a shader's source can't declare itself.
+  Source written for this library's own names — declaring `varying vec2 v_TexCoord`,
+  `varying vec4 v_Color` and `uniform sampler2D u_Texture`, the same values — also works.
 - **`SKUniform` is a Kotlin sealed-value shape** (`SKUniformValue.FloatValue`/`Vector2Value`/
   `TextureValue`, set via `SKUniform.value`) rather than Apple's one-class-many-typed-properties
   shape — matches this library's existing `SKActionKind`/`SKConstraintKind` convention. Only
   `float`/`vector_float2`/`texture` uniform types are ported; `vector_float3`/`vector_float4`/
-  matrix types aren't — no SIMD types in this library (see "General conventions" above), and
-  they're not needed by this phase's scope.
-- **A shader that fails to compile/link falls back to the renderer's default program**, rather
-  than crashing the render thread — there's no delegate/callback equivalent of Apple's own shader
-  compile-error reporting; a failure is silent (matching this library's audio-playback-failure
-  convention, see "Audio" above) and isn't retried every frame until `SKShader.source` is edited
-  again.
+  matrix types aren't — no SIMD types in this library (see "General conventions" above).
+- **`SKAttribute` takes `SKAttributeType.Float` or `VectorFloat2`**, for the same reason, and the
+  half-float types aren't ported. A node's values are set with `setValue(_, forAttribute)` on
+  `SKSpriteNode` and `SKShapeNode`, as on Apple. An attribute a node has no value for reads as `0`
+  (Apple's reads whatever it last held). OpenGL ES 2.0 guarantees 8 vertex attributes, of which
+  the renderer uses 4, so a shader can count on 4 `SKAttribute`s.
+- **A failed compile is silent** — there's no delegate/callback equivalent of Apple's own shader
+  compile-error log (matching this library's audio-playback-failure convention, see "Audio"
+  above), and it isn't retried every frame until the shader's source, or its uniforms' or
+  attributes' names or types, change.
+- `SKWarpGeometry` mesh warp rendering isn't implemented.
 
 ## Not implemented
 

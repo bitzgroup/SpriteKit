@@ -191,4 +191,9 @@ design decisions are:
   and blend mode into as few draw calls as practical (a dynamic-VBO quad batcher).
 - The renderer always dispatches each node's draw call through a "current shader program" concept
   — a default built-in program when no custom `SKShader` is set — so the `SKShader` hook doesn't
-  require re-architecting the batcher.
+  require re-architecting the batcher. A custom shader's source is compiled after declarations of
+  Apple's built-in symbols (macros for the renderer's own `sk_`-prefixed varyings and uniforms) and
+  of its uniforms and attributes; per-node values a shader reads (a stroke's path distance and
+  length, `SKAttribute` values) travel as extra vertex attributes, so nodes sharing a shader still
+  batch. Textures are uploaded bottom row first, so texture coordinates grow up the image, as
+  Apple's do.
