@@ -7,14 +7,17 @@ import kotlin.math.sin
 
 /**
  * A single rendered vertex: [position] already in the presenting [SKScene]'s (or, if one is set,
- * [SKScene.camera]'s) coordinate space, plus texture coordinates and an [alpha] multiplier on top
- * of its command's color (below `1` only across an antialiased [SKShapeNode] outline's fringe).
+ * [SKScene.camera]'s) coordinate space, plus texture coordinates (`v` growing down the texture's
+ * bitmap), an [alpha] multiplier on top of its command's color (below `1` only across an
+ * antialiased [SKShapeNode] outline's fringe), and for an outline drawn by a stroke shader, how far
+ * along its path it is ([pathDistance], the shader's `v_path_distance`).
  */
 internal data class SKRenderVertex(
     val position: Vector2,
     val u: Float,
     val v: Float,
     val alpha: Float = 1f,
+    val pathDistance: Float = 0f,
 )
 
 /** A vertex color multiplier, each channel normalized `0..1`. Not part of the public API. */
@@ -30,8 +33,9 @@ internal data class SKVertexColor(
  * multiple of 3) to draw with [texture] (`null` renders flat-colored, via the renderer's built-in
  * white fallback texture — used by untextured [SKSpriteNode]s, every [SKShapeNode] stroke, and
  * every [SKShapeNode] fill without an [SKShapeNode.fillTexture]), [blendMode], [shader] (`null`
- * draws with the renderer's default program — only [SKSpriteNode] can set one, see
- * `SKShader.kt`), and — if this command's node is under an [SKCropNode] — that node's [mask].
+ * draws with the renderer's default program; see `SKShader.kt`) with the node's [pathLength] (a
+ * stroke shader's `u_path_length`) and [attributeValues], and — if this command's node is under an
+ * [SKCropNode] — that node's [mask].
  * [masksByThreshold] says how the command covers a mask it's part of: wholly wherever its alpha
  * reaches [SK_MASK_THRESHOLD] (sprites and other textured quads) or by its alpha (shapes). Not part
  * of the public API.
@@ -44,6 +48,8 @@ internal data class SKRenderCommand(
     val mask: SKRenderMask? = null,
     val shader: SKShader? = null,
     val masksByThreshold: Boolean = true,
+    val pathLength: Float = 0f,
+    val attributeValues: Map<String, SKAttributeValue> = emptyMap(),
 )
 
 /** The alpha at which a sprite's pixel covers an [SKCropNode]'s mask, as on Apple (recorded on iOS/tvOS). */
@@ -333,6 +339,7 @@ private fun addSpriteCommand(
                 ),
             mask = context.mask,
             shader = node.shader,
+            attributeValues = node.attributeValues,
         ),
         context.zPosition,
     )
@@ -388,7 +395,8 @@ private fun addShapeCommands(
             if (!range.isEmpty()) {
                 val vertices = fillVertices(node, shape, worldVertices.slice(range), range)
                 context.add(
-                    shapeCommand(node, vertices, node.fillColor, fillAlpha, context.mask, node.fillTexture),
+                    shapeCommand(node, vertices, node.fillColor, fillAlpha, context.mask, node.fillTexture)
+                        .copy(shader = node.fillShader),
                     context.zPosition,
                 )
             }
@@ -397,7 +405,7 @@ private fun addShapeCommands(
             val range = shape.strokeRanges[index]
             if (!range.isEmpty()) {
                 context.add(
-                    shapeCommand(node, worldVertices.slice(range), node.strokeColor, strokeAlpha, context.mask),
+                    strokeCommand(node, shape, worldVertices.slice(range), range, strokeAlpha, context.mask),
                     context.zPosition,
                 )
             }
@@ -457,7 +465,31 @@ private fun SKShapeWorldVerticesCache.isFresh(
 private fun <T> List<T>.slice(range: IntRange): List<T> = subList(range.first, range.last + 1)
 
 /**
- * One of [node]'s fill or stroke commands, drawn with its [SKShapeNode.blendMode]. A shape covers a
+ * One contour's outline, [vertices] ([range] of [shape]'s), drawn with [SKShapeNode.strokeShader]
+ * when set — each vertex then carrying how far along the path it is.
+ */
+@Suppress("LongParameterList")
+private fun strokeCommand(
+    node: SKShapeNode,
+    shape: SKShapeTriangulationCache,
+    vertices: List<SKRenderVertex>,
+    range: IntRange,
+    alpha: Float,
+    mask: SKRenderMask?,
+): SKRenderCommand {
+    val command = shapeCommand(node, vertices, node.strokeColor, alpha, mask)
+    val shader = node.strokeShader ?: return command
+    val distances = shape.strokeDistances
+    return command.copy(
+        vertices = vertices.mapIndexed { index, vertex -> vertex.copy(pathDistance = distances[range.first + index]) },
+        shader = shader,
+        pathLength = shape.pathLength,
+    )
+}
+
+/**
+ * One of [node]'s fill or stroke commands, drawn with its [SKShapeNode.blendMode] and
+ * [SKShapeNode.attributeValues]. A shape covers a
  * mask by its alpha, as on Apple (recorded on iOS/tvOS).
  */
 @Suppress("LongParameterList")
@@ -476,6 +508,7 @@ private fun shapeCommand(
         color = SKVertexColor(redOf(colorInt), greenOf(colorInt), blueOf(colorInt), alpha),
         mask = mask,
         masksByThreshold = false,
+        attributeValues = node.attributeValues,
     )
 
 /**
@@ -514,6 +547,7 @@ private fun addParticleCommands(
                 vertices = quadVertices(corners, uv),
                 color = tintedVertexColor(colorInt, colorBlendFactor, alpha * particleAlpha, tintsAlpha = true),
                 mask = context.mask,
+                shader = emitter.shader,
             ),
             context.zPosition + particle.zPosition,
         )

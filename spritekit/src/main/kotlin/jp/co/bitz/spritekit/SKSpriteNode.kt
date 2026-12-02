@@ -36,6 +36,7 @@ public open class SKSpriteNode(
         target.colorBlendFactor = colorBlendFactor
         target.blendMode = blendMode
         target.shader = shader
+        target.attributeValues = attributeValues.toMutableMap()
         target.anchorPoint = anchorPoint
     }
 
@@ -108,6 +109,23 @@ public open class SKSpriteNode(
      * shader — `null` (the default) draws normally. See `SKShader.kt`.
      */
     public var shader: SKShader? = null
+
+    /**
+     * This node's values for its shaders' [SKShader.attributes], by [SKAttribute.name] — Apple's
+     * `attributeValues`.
+     */
+    public var attributeValues: MutableMap<String, SKAttributeValue> = mutableMapOf()
+
+    /** Sets this node's [value] for the shader attribute named [forAttribute]. */
+    public fun setValue(
+        value: SKAttributeValue,
+        forAttribute: String,
+    ) {
+        attributeValues[forAttribute] = value
+    }
+
+    /** This node's value for the shader attribute named [forAttributeNamed], or `null` if it has none. */
+    public fun value(forAttributeNamed: String): SKAttributeValue? = attributeValues[forAttributeNamed]
 
     /**
      * The point within [size] (normalized `0..1` on each axis) that [SKNode.position] refers to.

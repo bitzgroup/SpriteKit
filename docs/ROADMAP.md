@@ -598,10 +598,9 @@ full parity; see `docs/ARCHITECTURE.md`.
 - `SKFieldNode`'s noise/turbulence/electric/magnetic/spring/vortex fields and texture-based
   (checkerboard) velocity fields — only the radial gravity/linear gravity/drag/velocity subset is
   implemented (Phase 7d)
-- The shader-modifier snippet injection system and `SKAttribute` per-vertex custom attributes
-- `SKUniform`'s `vector_float3`/`vector_float4`/matrix value types (only `float`/`vector_float2`/
-  `texture` are ported — no SIMD types, see `docs/API_COMPATIBILITY.md`), and `shader` on anything
-  but `SKSpriteNode` (`SKShapeNode`/`SKEmitterNode`/`SKScene`-level shaders)
+- `SKUniform`'s `vector_float3`/`vector_float4`/matrix value types and `SKAttribute`'s matching
+  types (only `float`/`vector_float2`, plus `texture` uniforms, are ported — no SIMD types, see
+  `docs/API_COMPATIBILITY.md`)
 - `SKReferenceNode` file-based scene loading — Apple's `.sks` scene archive format has no Android
   equivalent serialization; could be revisited with a custom Kotlin-serialization-based format
 - Any `GKScene`-style binding to [GameplayKit for Android](https://github.com/bitzgroup/GameplayKit)

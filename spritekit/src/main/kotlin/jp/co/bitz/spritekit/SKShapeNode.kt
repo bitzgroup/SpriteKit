@@ -199,6 +199,37 @@ public open class SKShapeNode(
     public var blendMode: SKBlendMode = SKBlendMode.Alpha
 
     /**
+     * A custom fragment shader this shape's fill draws with — `null` (the default) draws it
+     * normally. Its `v_tex_coord` spans the fill's bounding box; `u_path_length` is `0`. See
+     * `SKShader.kt`.
+     */
+    public var fillShader: SKShader? = null
+
+    /**
+     * A custom fragment shader this shape's outline draws with — `null` (the default) draws it
+     * normally. Its `u_path_length` is [lineLength], and `v_path_distance` how far along the path
+     * a pixel is, from its start. See `SKShader.kt`.
+     */
+    public var strokeShader: SKShader? = null
+
+    /**
+     * This node's values for its shaders' [SKShader.attributes], by [SKAttribute.name] — Apple's
+     * `attributeValues`.
+     */
+    public var attributeValues: MutableMap<String, SKAttributeValue> = mutableMapOf()
+
+    /** Sets this node's [value] for the shader attribute named [forAttribute]. */
+    public fun setValue(
+        value: SKAttributeValue,
+        forAttribute: String,
+    ) {
+        attributeValues[forAttribute] = value
+    }
+
+    /** This node's value for the shader attribute named [forAttributeNamed], or `null` if it has none. */
+    public fun value(forAttributeNamed: String): SKAttributeValue? = attributeValues[forAttributeNamed]
+
+    /**
      * The length of [path]'s outline, in points — Apple's `lineLength`: the sum of every
      * contour's length (a closed contour's closing segment included), with curves measured on the
      * flattened path. Apple's iOS/tvOS simulators report `0` for every path; this follows the
@@ -224,6 +255,9 @@ public open class SKShapeNode(
         target.glowWidth = glowWidth
         target.isAntialiased = isAntialiased
         target.blendMode = blendMode
+        target.fillShader = fillShader
+        target.strokeShader = strokeShader
+        target.attributeValues = attributeValues.toMutableMap()
     }
 
     /**

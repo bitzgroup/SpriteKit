@@ -60,8 +60,8 @@ This project is under active development. Implemented so far:
 - **Transitions:** `SKTransition`, `SKView.presentScene(_:transition:)`
 - **Audio:** `SKAudioNode`, the `play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/
   `playSoundFileNamed` `SKAction`s
-- **Shaders:** `SKShader`/`SKUniform` on `SKSpriteNode`, plus the built-in `SKShader.grayscale`
-  example
+- **Shaders:** `SKShader`/`SKUniform`/`SKAttribute` on sprites, shapes and emitters, with Apple's
+  built-in shader symbols, plus the built-in `SKShader.grayscale` example
 
 Every public API has KDoc, and known differences from Apple's SpriteKit are recorded in
 [`docs/API_COMPATIBILITY.md`](docs/API_COMPATIBILITY.md). API still missing is listed in
@@ -259,8 +259,21 @@ ship.run(SKAction.playSoundFileNamed("laser.wav", waitForCompletion = false))
 
 ### Shaders
 
+Apple's shader source works unchanged, built-in symbols and all:
+
 ```kotlin
 ship.shader = SKShader.grayscale(intensity = 0.6f)
+
+val pulse =
+    SKShader(
+        """
+        void main() {
+            vec4 color = SKDefaultShading();
+            gl_FragColor = color * (0.75 + 0.25 * sin(u_time * 4.0));
+        }
+        """,
+    )
+outline.strokeShader = pulse
 ```
 
 ## Usage as a git submodule

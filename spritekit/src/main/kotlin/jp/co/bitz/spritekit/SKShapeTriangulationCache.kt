@@ -31,6 +31,16 @@ internal class SKShapeTriangulationCache(
      * shape has no fill geometry at all. Computed once per triangulation, not per frame.
      */
     val fillBounds: Rect? by lazy { fillBoundsOf(allLocalVertices, fillRanges) }
+
+    /** The length of every contour together — [SKShapeNode.lineLength] — a stroke shader's `u_path_length`. */
+    val pathLength: Float by lazy { contours.sumOf { contourLength(it).toDouble() }.toFloat() }
+
+    /**
+     * How far along the path, from its start, each stroke vertex in [allLocalVertices] is (`0` for
+     * fill vertices) — a stroke shader's `v_path_distance`. Computed the first time a stroke shader
+     * needs it.
+     */
+    val strokeDistances: FloatArray by lazy { strokeDistancesOf(contours, allLocalVertices, strokeRanges) }
 }
 
 /**
@@ -151,4 +161,77 @@ private fun appendRange(
     val start = target.size
     target += vertices
     return start until target.size
+}
+
+/**
+ * [strokeDistances][SKShapeTriangulationCache.strokeDistances]: each stroke triangle is measured
+ * along the segment of its contour nearest its middle — so a triangle belongs to one segment, and a
+ * closed contour's start runs from `0` on its first segment's side and up to its length on its last
+ * one's — after the lengths of the contours before it.
+ */
+internal fun strokeDistancesOf(
+    contours: List<SKFlattenedContour>,
+    vertices: List<Vector2>,
+    strokeRanges: List<IntRange>,
+): FloatArray {
+    val distances = FloatArray(vertices.size)
+    var offset = 0f
+    for ((index, contour) in contours.withIndex()) {
+        val segments = segmentsOf(contour)
+        if (segments.isNotEmpty()) measureTriangles(vertices, strokeRanges[index], segments, offset, distances)
+        offset += contourLength(contour)
+    }
+    return distances
+}
+
+/** [contour]'s segments, in order, its closing one included when it's closed. */
+private fun segmentsOf(contour: SKFlattenedContour): List<Pair<Vector2, Vector2>> {
+    val points = dedupeConsecutivePoints(dedupeClosingPoint(contour.points))
+    if (points.size < 2) return emptyList()
+    val count = if (contour.closed && points.size > 2) points.size else points.size - 1
+    return (0 until count).map { points[it] to points[(it + 1) % points.size] }
+}
+
+/**
+ * Sets [distances] for the triangles of [vertices] in [range], each along its segment of
+ * [segments] nearest its middle, plus [offset].
+ */
+private fun measureTriangles(
+    vertices: List<Vector2>,
+    range: IntRange,
+    segments: List<Pair<Vector2, Vector2>>,
+    offset: Float,
+    distances: FloatArray,
+) {
+    val starts = segments.runningFold(0f) { length, (a, b) -> length + (b - a).length() }
+    for (first in range step 3) {
+        val triangle = first until minOf(first + 3, range.last + 1)
+        val middle = triangle.fold(Vector2.Zero) { sum, vertex -> sum + vertices[vertex] } * (1f / triangle.count())
+        val segment = segments.indices.minBy { gapSquared(middle, segments[it]) }
+        val (a, b) = segments[segment]
+        for (vertex in triangle) {
+            distances[vertex] = offset + starts[segment] + fractionAlong(vertices[vertex], a, b) * (b - a).length()
+        }
+    }
+}
+
+/** Where along `a → b` the point of it nearest [point] is, as `0..1`. */
+private fun fractionAlong(
+    point: Vector2,
+    a: Vector2,
+    b: Vector2,
+): Float {
+    val direction = b - a
+    val lengthSquared = direction dot direction
+    return if (lengthSquared == 0f) 0f else (((point - a) dot direction) / lengthSquared).coerceIn(0f, 1f)
+}
+
+/** The squared distance from [point] to [segment]. */
+private fun gapSquared(
+    point: Vector2,
+    segment: Pair<Vector2, Vector2>,
+): Float {
+    val (a, b) = segment
+    val nearest = a + (b - a) * fractionAlong(point, a, b)
+    return (point - nearest).lengthSquared()
 }

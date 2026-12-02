@@ -7,7 +7,8 @@ package jp.co.bitz.spritekit
 /**
  * One contour's fill triangles, [worldVertices] ([range] of [shape]'s vertices): as-is for a flat
  * [SKShapeNode.fillColor] fill, or with texture coordinates from [fillTextureVertices] when
- * [SKShapeNode.fillTexture] is set (the texture is then multiplied by [SKShapeNode.fillColor]).
+ * [SKShapeNode.fillTexture] (then multiplied by [SKShapeNode.fillColor]) or
+ * [SKShapeNode.fillShader] is set — a fill shader's `v_tex_coord` spans the fill's bounding box.
  */
 internal fun fillVertices(
     node: SKShapeNode,
@@ -17,12 +18,12 @@ internal fun fillVertices(
 ): List<SKRenderVertex> {
     val texture = node.fillTexture
     val bounds = shape.fillBounds
-    return if (texture != null && bounds != null) {
+    return if ((texture != null || node.fillShader != null) && bounds != null) {
         fillTextureVertices(
             worldVertices,
             shape.allLocalVertices.subList(range.first, range.last + 1),
             bounds,
-            texture.textureRect,
+            texture?.textureRect ?: Rect(0f, 0f, 1f, 1f),
         )
     } else {
         worldVertices
