@@ -10,14 +10,11 @@ import android.graphics.RectF
  * fits the role well — see `docs/API_COMPATIBILITY.md`), triangulated for rendering via
  * [triangulateFill]/[triangulateStroke] once flattened by [flattenPath]. That triangulation is
  * cached per [triangulationCache] and only redone when [path] is reassigned to a new instance (or
- * the stroke style — [lineWidth], [lineCap], [lineJoin], [miterLimit], [isAntialiased] — changes) — see
+ * the stroke style — [lineWidth], [lineCap], [lineJoin], [miterLimit], [isAntialiased],
+ * [glowWidth] — changes) — see
  * [triangulatedShape]'s KDoc for why this matters. Reassign [path] to
  * change a shape's geometry (`shape.path = newPath`); mutating the existing `Path` object in
  * place and keeping the same instance defeats this cache and renders stale geometry.
- *
- * Deviation: [glowWidth] is stored for API parity but doesn't render a glow — that needs a
- * blur/glow shader pass, which this port doesn't implement; see
- * `docs/API_COMPATIBILITY.md`.
  */
 public open class SKShapeNode(
     public var path: Path? = null,
@@ -180,8 +177,13 @@ public open class SKShapeNode(
     public var miterLimit: Float = DEFAULT_MITER_LIMIT
 
     /**
-     * Stored for API parity; not drawn — see this class's KDoc. As on Apple, it does widen the
-     * shape's frame by this much on each side of a drawn outline.
+     * How far, in the node's own units, an antialiased outline's edges fade out beyond the outline,
+     * in its [strokeColor] — Apple's glow: the outline's 1.7-pixel antialiasing fade stretched
+     * this much further out on each side, linearly (verified on iOS/tvOS simulators). Like the
+     * fade, it covers the fill inside a closed outline, goes around round ends and the outer side
+     * of joins, and leaves butt and square ends sharp. A hard-edged outline ([isAntialiased]
+     * `false`) draws no glow, and its frame leaves the glow out, as on Apple's; an antialiased
+     * one's frame is widened by this much on each side. See [triangulateAntialiasedStroke].
      */
     public var glowWidth: Float = 0f
 
@@ -277,9 +279,9 @@ public open class SKShapeNode(
 
     /**
      * The path's bounds, plus — when an outline is drawn ([lineWidth] above `0` and a
-     * [strokeColor] that isn't fully transparent) — the outline itself, widened by [glowWidth] and
-     * by [isAntialiased]'s padding, as Apple's frame is (verified on iOS/tvOS simulators). See
-     * [strokedBounds].
+     * [strokeColor] that isn't fully transparent) — the outline itself, widened, when
+     * [isAntialiased], by [glowWidth] and the antialiasing padding, as Apple's frame is (verified
+     * on iOS/tvOS simulators). See [strokedBounds].
      */
     override val localBounds: Rect
         get() {
@@ -288,7 +290,8 @@ public open class SKShapeNode(
             currentPath.computeBounds(bounds, true)
             val pathBounds = Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
             if (lineWidth <= 0f || alphaOf(strokeColor) <= 0f) return pathBounds
-            val width = lineWidth + 2f * glowWidth + if (isAntialiased) ANTIALIASING_FRAME_PADDING * 2f else 0f
+            val width =
+                lineWidth + if (isAntialiased) 2f * (maxOf(glowWidth, 0f) + ANTIALIASING_FRAME_PADDING) else 0f
             val stroke = strokedBounds(triangulatedShape(this, currentPath).contours, width, lineCap)
             return if (stroke == null) pathBounds else pathBounds.union(stroke)
         }

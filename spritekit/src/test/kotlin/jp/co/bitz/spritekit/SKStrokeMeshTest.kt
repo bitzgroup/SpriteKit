@@ -3,6 +3,7 @@ package jp.co.bitz.spritekit
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -58,21 +59,21 @@ class SKStrokeMeshTest {
     }
 
     @Test
-    fun `a butt end fades the same way along the line`() {
+    fun `a butt end stops sharply at the endpoint`() {
         val mesh = stroke(horizontal, lineWidth = 4f)
 
-        assertAlpha(1f, mesh, Vector2(38.5f, 0.3f))
-        assertAlpha(162 / 255f, mesh, Vector2(39.5f, 0.3f))
-        assertAlpha(12 / 255f, mesh, Vector2(40.5f, 0.3f))
-        assertAlpha(0f, mesh, Vector2(41.5f, 0.3f))
+        assertAlpha(1f, mesh, Vector2(39.9f, 0.3f))
+        assertAlpha(0f, mesh, Vector2(40.1f, 0.3f))
+        assertAlpha(162 / 255f, mesh, Vector2(39.9f, 1.5f))
     }
 
     @Test
-    fun `square and round ends fade around their own outline`() {
+    fun `a square end stops sharply at its core, and a round one fades around its outline`() {
+        // The core reaches half its own width, 2 - 1.12 pixels, past the endpoint.
         val square = stroke(horizontal, lineWidth = 4f, lineCap = LineCap.Square)
-        assertAlpha(162 / 255f, square, Vector2(41.5f, 0.3f))
-        assertAlpha(12 / 255f, square, Vector2(42.5f, 0.3f))
-        assertAlpha(162 / 255f, square, Vector2(41f, 1.5f))
+        assertAlpha(1f, square, Vector2(40.8f, 0.3f))
+        assertAlpha(0f, square, Vector2(40.95f, 0.3f))
+        assertAlpha(162 / 255f, square, Vector2(40.5f, 1.5f))
 
         val round = stroke(horizontal, lineWidth = 4f, lineCap = LineCap.Round)
         assertAlpha(1f, round, Vector2(40.5f, 0.1f))
@@ -88,10 +89,45 @@ class SKStrokeMeshTest {
         assertAlpha(1f, mesh, Vector2(10.3f, 0.5f))
         assertAlpha(12 / 255f, mesh, Vector2(10.3f, -2.5f))
         assertAlpha(12 / 255f, mesh, Vector2(-2.5f, 10.3f))
-        // Diagonally outside the corner (just off the bisector, where two fringe triangles meet):
-        // the fade follows both edges out to the miter tip.
-        assertAlpha(162 / 255f, mesh, Vector2(21.5f, 21.45f))
-        assertAlpha(0f, mesh, Vector2(23.5f, 23.5f))
+        // Past the miter tip, the fade's width beyond the core's tip along the bisector.
+        assertAlpha(1f, mesh, Vector2(20.8f, 20.8f))
+        assertAlpha(0f, mesh, Vector2(23.1f, 23.1f))
+        // Inside the corner, the fringes meet on the bisector, each fading from the core's corner
+        // (19.12, 19.12) to 1.7 pixels beyond it along the bisector, (17.92, 17.92).
+        assertAlpha((18.6f - 17.92f) / 1.2f, mesh, Vector2(18.5f, 18.6f))
+        assertAlpha(0f, mesh, Vector2(17.5f, 17.6f))
+        // So along the inner side of the edges, too, √2 times steeper than outside.
+        assertAlpha((18.5f - 17.92f) / 1.2f, mesh, Vector2(10.3f, 18.5f))
+    }
+
+    @Test
+    fun `a glow stretches the fade out by its width, as Apple's does`() {
+        // Apple's 4-point line with a glow of 5 on a 3x screen, 13.5 pixels from its center.
+        val mesh = stroke(horizontal, lineWidth = 4f, pixelSize = 1f / 3f, glowWidth = 5f)
+        assertAlpha(1f, mesh, Vector2(0.3f, 1.6f))
+        assertAlpha(123 / 255f, mesh, Vector2(0.3f, 13.5f / 3f))
+        assertAlpha(0f, mesh, Vector2(0.3f, 7.2f))
+        assertAlpha(0f, mesh, Vector2(40.1f, 0.3f))
+    }
+
+    @Test
+    fun `a glow is steeper inside a corner and reaches its width past the miter tip`() {
+        // Apple's 60-point square, line width 2, glow 10, on a 3x screen (centered at 30, 30).
+        val square = listOf(Vector2(0f, 0f), Vector2(60f, 0f), Vector2(60f, 60f), Vector2(0f, 60f))
+        val mesh = stroke(square, lineWidth = 2f, closed = true, pixelSize = 1f / 3f, glowWidth = 10f)
+
+        fun fromCenter(distance: Float) = Vector2(30.3f, 30f + distance)
+
+        // Outside the top edge: opaque 30.63 from the center, clear at 41.19.
+        assertAlpha(0.5f, mesh, fromCenter((30.63f + 41.19f) / 2f), tolerance = 0.03f)
+        // Inside it, √2 times steeper: opaque 29.37 from the center, clear at 21.9.
+        assertAlpha(0.5f, mesh, fromCenter((29.37f + 21.9f) / 2f), tolerance = 0.03f)
+        assertAlpha(0f, mesh, fromCenter(21.7f))
+
+        // Along the diagonal from the center, measured on Apple's: clear at 53.9 and at 31.
+        fun diagonal(distance: Float) = Vector2(30f + distance / sqrt(2f), 30.05f + distance / sqrt(2f))
+        assertAlpha(0.5f, mesh, diagonal((43.32f + 53.89f) / 2f), tolerance = 0.03f)
+        assertAlpha(0.5f, mesh, diagonal((41.54f + 30.97f) / 2f), tolerance = 0.03f)
     }
 
     @Test
@@ -142,8 +178,18 @@ class SKStrokeMeshTest {
         lineCap: LineCap = LineCap.Butt,
         lineJoin: LineJoin = LineJoin.Miter,
         pixelSize: Float = 1f,
+        glowWidth: Float = 0f,
     ): SKStrokeMesh =
-        triangulateAntialiasedStroke(contour, lineWidth, closed, lineCap, lineJoin, DEFAULT_MITER_LIMIT, pixelSize)
+        triangulateAntialiasedStroke(
+            contour,
+            lineWidth,
+            closed,
+            lineCap,
+            lineJoin,
+            DEFAULT_MITER_LIMIT,
+            pixelSize,
+            glowWidth,
+        )
 
     private fun assertAlpha(
         expected: Float,

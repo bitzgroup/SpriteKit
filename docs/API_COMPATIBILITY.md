@@ -341,25 +341,35 @@ categories recur throughout and are called out once here rather than per item:
   iOS/tvOS simulators), down to two quirks: `points` starts with a line from the first point to
   itself, and `splinePoints` — a Catmull-Rom spline drawn as cubic Béziers — starts with a
   zero-length curve from the first point to itself.
-- **`SKShapeNode.glowWidth`** is stored for API parity but doesn't render a glow — that needs a
-  blur/glow shader pass, which this port doesn't implement. It does
-  widen the frame, as on Apple.
+- **`SKShapeNode.glowWidth` glows the way Apple's does.** Recorded on iOS/tvOS simulators, Apple's
+  glow is no blur: it is the antialiased outline's fade (see the next entry), still linear and in
+  the stroke color, stretched `glowWidth` (in the node's own units, so it scales with the node)
+  further out on each side — opaque 1.12 pixels inside the edge, clear 0.58 pixels plus
+  `glowWidth` outside it. It covers the fill inside a closed outline, goes around round ends and
+  the outer side of joins, and leaves butt and square ends sharp. Where the fade meets a turn,
+  its clear edge is the fade's width past the core's corner along the bisector rather than a
+  miter's reach, so inside a square's corners the fade is `√2` times steeper than outside, all
+  along the edges. A hard-edged outline (`isAntialiased = false`) draws no glow, and its frame
+  leaves it out; an antialiased outline's frame is widened by `glowWidth` on each side, as on
+  Apple.
 - **`SKShapeNode.isAntialiased` outlines are antialiased the way Apple's are** (since 0.5.0;
   before that every outline was drawn hard-edged). Recorded on iOS/tvOS simulators: each edge of
   an outline fades linearly over 1.7 screen pixels, from opaque 1.12 pixels inside the edge to
-  clear 0.58 outside, around joins and caps too; fills are never antialiased. The fade is built
-  into the outline's geometry (a fringe with per-vertex alpha, no MSAA), sized in pixels at the
+  clear 0.58 outside, around joins and round ends too (butt and square ends stop sharply); fills
+  are never antialiased. The fade is built into the outline's geometry (a fringe with per-vertex
+  alpha, no MSAA), sized in pixels at the
   node's own scale of `1` (one pixel being `1 / density` points, Apple's `1 / contentScaleFactor`)
   — so, as on Apple, scaling the node or the scene (its `scaleMode`) scales the fade with it, and a
   scene drawn smaller than its size draws nearly hard edges. Outlines thinner than about 2.4
   pixels are drawn fainter and that wide, approximating Apple's (whose thin-line profile differs
   by up to about 0.2 in alpha per pixel). A bevel join's fade is slightly steeper across the
-  bevel than along the sides. `isAntialiased` also widens a drawn outline's frame by 0.85 points a
+  bevel than along the sides, and the fade inside a turn is steeper than outside it, as described
+  for `glowWidth` above. `isAntialiased` also widens a drawn outline's frame by 0.85 points a
   side, as on Apple.
 - **`SKShapeNode`'s frame includes a drawn outline**, as on Apple (since 0.5.0; before that it was
   the path's bounds only): when `lineWidth` is above `0` and `strokeColor` isn't fully
-  transparent, the outline's segments and caps at `lineWidth + 2 × glowWidth` (plus the
-  antialiasing padding) are added. Like Apple's, it leaves out sharp corners' miters. A round
+  transparent, the outline's segments and caps at `lineWidth` (plus, when antialiased,
+  `2 × glowWidth` and the antialiasing padding) are added. Like Apple's, it leaves out sharp corners' miters. A round
   cap is counted as an exact half circle, where Apple's frame reaches about 13% further.
 - **`SKShapeNode.lineWidth` defaults to `1`**, as on Apple (since 0.5.0; it was `0`, so an
   unstyled shape drew no outline). `blendMode` applies to both fill and outline, as on Apple.
