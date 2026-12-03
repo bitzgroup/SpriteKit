@@ -87,7 +87,7 @@ Priorities:
 | --- | --- | --- | --- |
 | ~~T1~~ | ~~`SKTexture(imageNamed:)`, `SKSpriteNode(imageNamed:)`~~ | **Done**, from `assets/`; a missing image gives Apple's 128×128 placeholder. The `Context` is captured at start-up by a manifest-merged `ContentProvider`, so textures load before any view exists. Drawable resources aren't searched. | P1 |
 | ~~T2~~ | ~~`SKTextureAtlas(named:)`, `SKTextureAtlas(dictionary:)`, `preload` / `SKTexture.preload`~~ | **Done**, verified on iOS/tvOS simulators: `named` packs an `assets/<name>.atlas/` folder at runtime; names keep their extensions and are found with or without one; an unknown name gives the 128×128 placeholder and a missing atlas is empty; preloads call back on a background thread. Recording it also fixed packed textures bleeding into each other when stretched: each image now gets a one-pixel border of its own edge pixels. `textureNamed` no longer returns `null`. | P2 |
-| T3 | `SKTexture.usesMipmaps`, `SKTexture(data:size:)`, `SKMutableTexture`, `SKTexture.generatingNormalMap`, noise-texture initializers | Normal maps only matter once lighting exists. | P3 |
+| T3 | ~~`SKTexture.usesMipmaps`, `SKTexture(data:size:)`, `SKMutableTexture`~~, `SKTexture.generatingNormalMap`, noise-texture initializers | **Partly done**, recorded on iOS/tvOS simulators (the sample app's `SKTextureDataParityTests`): raw pixel data is premultiplied RGBA used as it is, its first row the bottom one (the top one when `flipped`), and `rowLength`/`alignment` are ignored; a mutable texture starts clear, and `modifyPixelData` runs its block before returning with the pixels as last written. Recording it also showed that changing `filteringMode` after a texture has been drawn applies, which the port's didn't; fixed. `usesMipmaps` changed nothing visible on the simulators (`SKTextureMipmapParityUITests`), so the port follows Apple's documentation. Normal maps only matter once lighting exists; noise textures remain. | P3 |
 | ~~T4~~ | ~~`SKSpriteNode.centerRect`~~ | **Done**, verified by pixel probes on iOS/tvOS simulators: the border keeps its texture size on screen through `size` or scale. | P1 |
 | ~~T5~~ | ~~`SKSpriteNode.scale(to:)`~~ | **Done** as `scale(to)`. Recording it showed Apple's `SKSpriteNode.size` *includes* the scale, which this library's didn't — fixed along with it. | P1 |
 | ~~H1~~ | ~~Remaining `SKShapeNode` convenience initializers: `init(rect:)` / `init(rect:cornerRadius:)` (an arbitrary, non-centered rect), `init(ellipseIn:)`, `init(path:centered:)`, `init(points:count:)`, `init(splinePoints:count:)`~~ | **Done** as companion factories, matching Apple's paths element for element (verified on iOS/tvOS simulators). | P1 |
@@ -148,7 +148,7 @@ Missing `SKAction` factories (everything else in Apple's list is present):
 | --- | --- |
 | ~~`SKSceneDelegate`~~, `SKViewDelegate` | ~~Add (S2)~~ done; add `SKViewDelegate` (V5) |
 | `SKReachConstraints` | P3 (N5) |
-| `SKMutableTexture` | P3 (T3) |
+| ~~`SKMutableTexture`~~ | ~~P3 (T3)~~ done |
 | `SKTransformNode`, `SK3DNode`, `SKRenderer` | Record as out of scope (3D transform / SceneKit / Metal) |
 | `SKRegion`, ~~`SKAttribute`/`SKAttributeValue`~~ (landed with R4), `SKWarpGeometry`, `SKLightNode`, `SKVideoNode`, `SKReferenceNode` | Already recorded as out of scope |
 
