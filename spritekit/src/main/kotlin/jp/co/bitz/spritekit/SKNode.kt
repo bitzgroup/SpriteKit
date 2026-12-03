@@ -217,16 +217,19 @@ public open class SKNode {
 
     /**
      * The bounding box containing this node's own content (none, for a plain [SKNode] — see
-     * [localBounds]) and all of its descendants'. Expressed in [parent]'s coordinate system: this
-     * node's position, scale and rotation apply even when it has no parent, as on Apple (verified
-     * on iOS/tvOS simulators).
+     * [localBounds]) and all of its descendants', hidden ones included. Expressed in [parent]'s
+     * coordinate system: this node's position, scale and rotation apply even when it has no parent.
+     * As on Apple (verified on iOS/tvOS simulators), a frame without area — a node without content,
+     * or a subtree of them — is left out, so a plain [SKNode]'s position isn't part of its
+     * children's box; with nothing but such frames, it's a zero-size rect at this node's position.
      */
     public fun calculateAccumulatedFrame(): Rect {
-        var bounds = localBounds
+        var bounds = localBounds.takeIf { it.hasArea }
         for (child in mutableChildren) {
-            bounds = bounds.union(child.calculateAccumulatedFrame())
+            val frame = child.calculateAccumulatedFrame().takeIf { it.hasArea } ?: continue
+            bounds = bounds?.union(frame) ?: frame
         }
-        return boundingRectOf(corners(bounds).map(::localToParent))
+        return boundingRectOf(corners(bounds ?: localBounds).map(::localToParent))
     }
 
     /**

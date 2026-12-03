@@ -197,3 +197,9 @@ design decisions are:
   length, `SKAttribute` values) travel as extra vertex attributes, so nodes sharing a shader still
   batch. Textures are uploaded bottom row first, so texture coordinates grow up the image, as
   Apple's do.
+- An `SKEffectNode` with effects enabled (an `SKScene` included) becomes one render command
+  carrying a group of its children's commands. The renderer draws the group into an offscreen
+  framebuffer first, sized to how large the node is drawn, its vertices mapped there by an affine
+  transform from the group's corners, then draws that framebuffer's texture as the command's. Each
+  level of nested groups has mask framebuffers of its own, so crop nodes inside a group leave the
+  enclosing target's masks intact.

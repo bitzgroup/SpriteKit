@@ -37,8 +37,9 @@ internal data class SKVertexColor(
  * stroke shader's `u_path_length`) and [attributeValues], and — if this command's node is under an
  * [SKCropNode] — that node's [mask].
  * [masksByThreshold] says how the command covers a mask it's part of: wholly wherever its alpha
- * reaches [SK_MASK_THRESHOLD] (sprites and other textured quads) or by its alpha (shapes). Not part
- * of the public API.
+ * reaches [SK_MASK_THRESHOLD] (sprites and other textured quads) or by its alpha (shapes). A
+ * command with a [group] draws that group's image as its texture instead of [texture]. Not part of
+ * the public API.
  */
 internal data class SKRenderCommand(
     val texture: SKTexture?,
@@ -50,6 +51,7 @@ internal data class SKRenderCommand(
     val masksByThreshold: Boolean = true,
     val pathLength: Float = 0f,
     val attributeValues: Map<String, SKAttributeValue> = emptyMap(),
+    val group: SKRenderGroup? = null,
 )
 
 /** The alpha at which a sprite's pixel covers an [SKCropNode]'s mask, as on Apple (recorded on iOS/tvOS). */
@@ -82,7 +84,10 @@ internal class SKRenderMask(
  * Every position is expressed relative to [SKScene.camera] if one is set, or [scene] itself
  * otherwise — see `docs/ARCHITECTURE.md`. Descendants of an [SKCropNode] carry that
  * node's [SKRenderCommand.mask], and are drawn together where the crop node itself is in the
- * order — their z-positions only order them among themselves — as on Apple.
+ * order — their z-positions only order them among themselves — as on Apple. So are those of an
+ * [SKEffectNode] with [SKEffectNode.shouldEnableEffects] set, as one command drawing an
+ * [SKRenderGroup] of theirs; and with [scene]'s own effects enabled, all its nodes are one such
+ * command across its [SKScene.size], as on Apple (recorded on iOS/tvOS).
  *
  * Pure Kotlin, reusing [SKNode.convertTo] to correctly account for every
  * ancestor's position/rotation/scale — no OpenGL dependency, so this is unit-testable
@@ -97,7 +102,7 @@ internal class SKRenderMask(
 internal fun buildRenderCommands(
     scene: SKScene,
     pixelSize: Float = 0f,
-): List<SKRenderCommand> = SKRenderCommandCollector(scene.camera ?: scene, pixelSize).collect(scene)
+): List<SKRenderCommand> = SKRenderCommandCollector(scene.camera ?: scene, pixelSize).collectRoot(scene)
 
 /**
  * The [SKRenderCommand]s that draw [node] and its descendants on their own, in the space of
@@ -109,7 +114,7 @@ internal fun buildSubtreeRenderCommands(
     node: SKNode,
     pixelSize: Float = 0f,
 ): List<SKRenderCommand> {
-    val commands = SKRenderCommandCollector(node.parent ?: node, pixelSize).collect(node)
+    val commands = SKRenderCommandCollector(node.parent ?: node, pixelSize).collectRoot(node)
     if (node.parent != null) return commands
     // Without a parent, the walk drew in the node's own space; its frame applies its transform.
     return SKRenderCommandMapper(node::localToParent, base = null).map(commands)
@@ -131,6 +136,15 @@ private class SKRenderCommandMapper(
         command.copy(
             vertices = command.vertices.map { it.copy(position = transform(it.position)) },
             mask = map(command.mask),
+            group = command.group?.let(::map),
+        )
+
+    /** A group's commands are drawn on their own, so they stay without a mask rather than taking [base]. */
+    private fun map(group: SKRenderGroup): SKRenderGroup =
+        SKRenderGroup(
+            SKRenderCommandMapper(transform, base = null).map(group.commands),
+            group.corners.map(transform),
+            group.background,
         )
 
     private fun map(mask: SKRenderMask?): SKRenderMask? =
@@ -182,6 +196,12 @@ private class SKRenderCommandCollector(
     // main walk does reach them is harmless -- see that function's KDoc.
     private val referenceVersion = referenceWorldVersion(referenceNode)
 
+    /** [root]'s commands: [collect]'s, or with [SKScene] effects enabled, [collectSceneEffect]'s. */
+    fun collectRoot(root: SKNode): List<SKRenderCommand> {
+        val scene = (root as? SKScene)?.takeIf { it.shouldEnableEffects } ?: return collect(root)
+        return listOfNotNull(collectSceneEffect(scene))
+    }
+
     fun collect(root: SKNode): List<SKRenderCommand> {
         collectTargetedEmitters(root)
         visit(
@@ -192,6 +212,27 @@ private class SKRenderCommandCollector(
             parentWorldVersion = 0L,
         )
         return sorted()
+    }
+
+    /**
+     * The command drawing [scene] as one image, as Apple does with
+     * [SKEffectNode.shouldEnableEffects] set (recorded on iOS/tvOS): like any effect node's (see
+     * [visitEffect]), but across the scene's [SKScene.size] — its area around its anchor point —
+     * and over its [SKScene.backgroundColor], which the image starts from too. `null` when there's
+     * nothing to draw.
+     */
+    fun collectSceneEffect(scene: SKScene): SKRenderCommand? {
+        collectTargetedEmitters(scene)
+        val area = textureArea(scene)?.takeUnless { scene.isHidden || scene.alpha <= 0f } ?: return null
+        val worldVersion = scene.worldTransformVersion(0L)
+        emittersBySpace[scene]?.let { emitters ->
+            val context =
+                RenderContext(referenceNode, null, ::add, scene.zPosition, worldVersion, referenceVersion, pixelSize)
+            emitters.forEach { addParticleCommands(it, scene, context, alpha = 1f) }
+        }
+        for (child in scene.children) visit(child, 1f, false, scene.zPosition, worldVersion)
+        val group = SKRenderGroup(sorted(), scene.convertAllTo(corners(area), referenceNode), scene.backgroundColor)
+        return effectCommand(scene, group, scene.alpha, mask = null)
     }
 
     private fun sorted(): List<SKRenderCommand> =
@@ -227,6 +268,10 @@ private class SKRenderCommandCollector(
         val worldVersion = node.worldTransformVersion(parentWorldVersion)
         if (node is SKCropNode) {
             visitCrop(node, inheritedAlpha, hidden, zPosition, worldVersion)
+            return
+        }
+        if (node is SKEffectNode && node.shouldEnableEffects && node !is SKScene) {
+            visitEffect(node, alpha, hidden, zPosition, worldVersion)
             return
         }
         if (!hidden && alpha > 0f) {
@@ -265,6 +310,37 @@ private class SKRenderCommandCollector(
     }
 
     /**
+     * [node]'s children — and particles living in its space — collected as one [SKRenderGroup],
+     * drawn by one command at [node]'s place in the order with [node]'s [alpha] (its ancestors'
+     * included), [SKEffectNode.blendMode] and [SKEffectNode.shader], across its
+     * [SKNode.calculateAccumulatedFrame]: hidden children's included, and nothing drawn when it has
+     * no area, as on Apple (recorded on iOS/tvOS). The children are drawn with their own alphas
+     * alone, and without any enclosing crop node's mask, which applies to the image instead.
+     */
+    private fun visitEffect(
+        node: SKEffectNode,
+        alpha: Float,
+        hidden: Boolean,
+        zPosition: Float,
+        worldVersion: Long,
+    ) {
+        if (hidden || alpha <= 0f) return
+        val frame = node.calculateAccumulatedFrame().takeIf { it.hasArea } ?: return
+        val group = SKRenderCommandCollector(referenceNode, pixelSize, mask = null, emittersBySpace)
+        emittersBySpace[node]?.let { emitters ->
+            val context =
+                RenderContext(referenceNode, null, group::add, zPosition, worldVersion, referenceVersion, pixelSize)
+            emitters.forEach { addParticleCommands(it, node, context, alpha = 1f) }
+        }
+        for (child in node.children) group.visit(child, 1f, false, zPosition, worldVersion)
+        val corners =
+            node.parent?.convertAllTo(corners(frame), referenceNode)
+                // A parentless node is the walk's own space: its frame is in its parent's.
+                ?: corners(frame).map(node::parentToLocal)
+        add(effectCommand(node, SKRenderGroup(group.sorted(), corners), alpha, mask), zPosition)
+    }
+
+    /**
      * The commands drawing [maskNode] where [crop] uses it: placed by its own transform in
      * [crop]'s space, wherever (or whether) it's in the tree, with its own alpha and visibility but
      * not its ancestors' (recorded on iOS/tvOS); masked by [mask], any enclosing crop node's.
@@ -281,6 +357,30 @@ private class SKRenderCommandCollector(
             .map(local.collect(maskNode))
     }
 }
+
+/**
+ * The command drawing [group]'s image across its corners: white at [alpha] (a shader's
+ * `v_color_mix`), with [node]'s [SKEffectNode.blendMode], [SKEffectNode.shader] and
+ * [SKEffectNode.attributeValues], under [mask]. Its image is premultiplied, so it covers a mask
+ * it's part of by its alpha.
+ */
+private fun effectCommand(
+    node: SKEffectNode,
+    group: SKRenderGroup,
+    alpha: Float,
+    mask: SKRenderMask?,
+): SKRenderCommand =
+    SKRenderCommand(
+        texture = null,
+        blendMode = node.blendMode,
+        vertices = quadVertices(group.corners, Rect(0f, 0f, 1f, 1f)),
+        color = SKVertexColor(1f, 1f, 1f, alpha),
+        mask = mask,
+        shader = node.shader,
+        masksByThreshold = false,
+        attributeValues = node.attributeValues,
+        group = group,
+    )
 
 /**
  * [referenceNode]'s own [SKNode.worldTransformVersion], walking from the topmost ancestor down to
@@ -686,5 +786,5 @@ internal fun textureArea(node: SKNode): Rect? {
         } else {
             node.calculateAccumulatedFrame()
         }
-    return area.takeIf { it.width > 0f && it.height > 0f }
+    return area.takeIf { it.hasArea }
 }

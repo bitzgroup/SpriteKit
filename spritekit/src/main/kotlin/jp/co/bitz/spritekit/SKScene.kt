@@ -5,9 +5,14 @@ import kotlin.time.Duration
 
 /**
  * The root of a scene's node tree and per-frame simulation, hosted by [SKView]. Mirrors Apple's
- * `SKScene`, which — like this class — is itself an [SKNode] subclass: a scene's own transform
- * properties ([SKNode.position] etc.) are rarely used directly, but its [children] are the scene
- * graph everything else attaches to.
+ * `SKScene`, which — like this class — is itself an [SKEffectNode] subclass: a scene's own
+ * transform properties ([SKNode.position] etc.) are rarely used directly, but its [children] are
+ * the scene graph everything else attaches to.
+ *
+ * As an effect node, a scene differs as Apple's does (recorded on iOS/tvOS simulators):
+ * [shouldEnableEffects] defaults to `false`, and with it set, its image covers its whole [size] and
+ * starts from its [backgroundColor], and is drawn over that background too. Without it, the scene's
+ * alpha applies to each of its nodes on its own, and never to the background.
  *
  * Subclass this and override [update] (and, less commonly, the other lifecycle callbacks) to
  * drive game/simulation logic. All callbacks, and all access to this scene's node tree, run on
@@ -15,7 +20,7 @@ import kotlin.time.Duration
  */
 public open class SKScene(
     size: Vector2,
-) : SKNode() {
+) : SKEffectNode() {
     /**
      * The scene's size, in points. Assigning a different value calls [didChangeSize] with the
      * previous size, matching Apple. With [SKSceneScaleMode.ResizeFill], the presenting [SKView]
@@ -32,6 +37,8 @@ public open class SKScene(
     init {
         // Apple's documented default -- every other SKNode defaults to false.
         isUserInteractionEnabled = true
+        // Apple's default for a scene; every other SKEffectNode defaults to true.
+        shouldEnableEffects = false
     }
 
     /**

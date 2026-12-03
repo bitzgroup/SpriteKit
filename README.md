@@ -60,8 +60,9 @@ This project is under active development. Implemented so far:
 - **Transitions:** `SKTransition`, `SKView.presentScene(_:transition:)`
 - **Audio:** `SKAudioNode`, the `play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/
   `playSoundFileNamed` `SKAction`s
-- **Shaders:** `SKShader`/`SKUniform`/`SKAttribute` on sprites, shapes and emitters, with Apple's
-  built-in shader symbols, plus the built-in `SKShader.grayscale` example
+- **Shaders:** `SKShader`/`SKUniform`/`SKAttribute` on sprites, shapes, emitters and effect nodes
+  (scenes included), with Apple's built-in shader symbols, plus the built-in `SKShader.grayscale`
+  example
 
 Every public API has KDoc, and known differences from Apple's SpriteKit are recorded in
 [`docs/API_COMPATIBILITY.md`](docs/API_COMPATIBILITY.md). API still missing is listed in
@@ -183,7 +184,7 @@ out that same map as regular hexagons instead of a grid — `centerOfTile`/`tile
 `tileRowIndex` and automapping all follow suit; see `docs/API_COMPATIBILITY.md` for the exact
 offset-coordinate convention.
 
-### Camera and crop
+### Camera, crop, and effects
 
 ```kotlin
 val camera = SKCameraNode()
@@ -193,6 +194,11 @@ camera.run(SKAction.moveTo(player.position, duration = 0.3.seconds))
 
 // Children show only where the mask draws: a sprite wherever it's visible, a shape by its alpha.
 val cropped = SKCropNode(maskNode = SKShapeNode(path = viewportPath).apply { fillColor = Color.WHITE })
+
+// Children drawn as one image: overlapping parts fade together, not through each other.
+val ghost = SKEffectNode().apply { alpha = 0.5f }
+ghost.addChild(body)
+ghost.addChild(cape)
 ```
 
 ### Constraints

@@ -59,6 +59,28 @@ class SKNodeCopyTest {
     }
 
     @Test
+    fun `an effect node keeps its effect settings`() {
+        val shader = SKShader.grayscale()
+        val node =
+            SKEffectNode().apply {
+                shouldEnableEffects = false
+                shouldRasterize = true
+                shouldCenterFilter = false
+                blendMode = SKBlendMode.Screen
+                this.shader = shader
+                setValue(SKAttributeValue(0.5f), forAttribute = "a_level")
+            }
+        val copy = node.copy()
+        assertEquals(false, copy.shouldEnableEffects)
+        assertTrue(copy.shouldRasterize)
+        assertEquals(false, copy.shouldCenterFilter)
+        assertEquals(SKBlendMode.Screen, copy.blendMode)
+        assertSame(shader, copy.shader)
+        assertEquals(0.5f, copy.value(forAttributeNamed = "a_level")?.floatValue)
+        assertEquals(false, SKScene(size = Vector2(10f, 10f)).copy().shouldEnableEffects)
+    }
+
+    @Test
     fun `children are copied deeply`() {
         val node = SKNode()
         val label = SKLabelNode("child").apply { fontSize = 13f }

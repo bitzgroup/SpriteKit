@@ -497,4 +497,234 @@ class SKRenderCommandListTest {
             command.vertices.map { it.position }.toSet(),
         )
     }
+
+    /** Two overlapping 60x60 sprites, red at (100, 100) and green at (120, 120), in [parent]. */
+    private fun addOverlappingSprites(parent: SKNode) {
+        parent.addChild(
+            SKSpriteNode(color = Color.RED, size = Vector2(60f, 60f)).apply { position = Vector2(100f, 100f) },
+        )
+        parent.addChild(
+            SKSpriteNode(color = Color.GREEN, size = Vector2(60f, 60f)).apply { position = Vector2(120f, 120f) },
+        )
+    }
+
+    @Test
+    fun `an effect node draws its children as one group across its accumulated frame`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val effect = SKEffectNode().apply { alpha = 0.5f }
+        addOverlappingSprites(effect)
+        scene.addChild(effect)
+
+        val command = buildRenderCommands(scene).single()
+        val group = command.group!!
+
+        assertEquals(2, group.commands.size)
+        // The children draw at their own alpha; the node's applies to the image.
+        assertEquals(listOf(1f, 1f), group.commands.map { it.color.a })
+        assertEquals(SKVertexColor(1f, 1f, 1f, 0.5f), command.color)
+        assertEquals(
+            listOf(Vector2(70f, 70f), Vector2(150f, 70f), Vector2(150f, 150f), Vector2(70f, 150f)),
+            group.corners,
+        )
+        assertEquals(
+            setOf(Vector2(70f, 70f), Vector2(150f, 70f), Vector2(150f, 150f), Vector2(70f, 150f)),
+            command.vertices.map { it.position }.toSet(),
+        )
+    }
+
+    @Test
+    fun `an effect node's image takes its blend mode, shader and attribute values`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val shader = SKShader.grayscale()
+        val effect =
+            SKEffectNode().apply {
+                blendMode = SKBlendMode.Add
+                this.shader = shader
+                setValue(SKAttributeValue(0.5f), forAttribute = "a_level")
+            }
+        addOverlappingSprites(effect)
+        scene.addChild(effect)
+
+        val command = buildRenderCommands(scene).single()
+
+        assertEquals(SKBlendMode.Add, command.blendMode)
+        assertSame(shader, command.shader)
+        assertEquals(0.5f, command.attributeValues["a_level"]?.floatValue)
+        assertTrue(command.group!!.commands.all { it.shader == null && it.blendMode == SKBlendMode.Alpha })
+    }
+
+    @Test
+    fun `an effect node with effects disabled is a plain node`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val effect =
+            SKEffectNode().apply {
+                alpha = 0.5f
+                shouldEnableEffects = false
+                blendMode = SKBlendMode.Add
+                shader = SKShader.grayscale()
+            }
+        addOverlappingSprites(effect)
+        scene.addChild(effect)
+
+        val commands = buildRenderCommands(scene)
+
+        assertEquals(2, commands.size)
+        assertTrue(commands.all { it.group == null && it.shader == null && it.blendMode == SKBlendMode.Alpha })
+        assertEquals(listOf(0.5f, 0.5f), commands.map { it.color.a })
+    }
+
+    @Test
+    fun `an effect node's children sort among themselves, at its place in the order`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val effect = SKEffectNode()
+        addOverlappingSprites(effect)
+        effect.children[0].zPosition = 10f
+        scene.addChild(effect)
+        val blue = SKSpriteNode(color = Color.BLUE, size = Vector2(40f, 40f)).apply { zPosition = 5f }
+        scene.addChild(blue)
+
+        val commands = buildRenderCommands(scene)
+
+        assertEquals(2, commands.size)
+        assertTrue(commands[0].group != null)
+        assertEquals(SKVertexColor(0f, 0f, 1f, 1f), commands[1].color)
+        // Red, raised among the children, draws last within the group.
+        assertEquals(listOf(0f, 1f), commands[0].group!!.commands.map { it.color.r })
+    }
+
+    @Test
+    fun `an effect node without an area, hidden, or fully transparent draws nothing`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        scene.addChild(SKEffectNode().apply { shader = SKShader.grayscale() })
+        val hidden = SKEffectNode().apply { isHidden = true }
+        addOverlappingSprites(hidden)
+        scene.addChild(hidden)
+        val clear = SKEffectNode().apply { alpha = 0f }
+        addOverlappingSprites(clear)
+        scene.addChild(clear)
+
+        assertTrue(buildRenderCommands(scene).isEmpty())
+    }
+
+    @Test
+    fun `an effect node's frame includes hidden children`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val effect = SKEffectNode()
+        addOverlappingSprites(effect)
+        effect.children[1].isHidden = true
+        scene.addChild(effect)
+
+        val group = buildRenderCommands(scene).single().group!!
+
+        assertEquals(1, group.commands.size)
+        assertEquals(Vector2(150f, 150f), group.corners[2])
+    }
+
+    @Test
+    fun `nested effect nodes nest their groups, each with its own alpha`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val outer = SKEffectNode().apply { alpha = 0.5f }
+        val inner = SKEffectNode().apply { alpha = 0.5f }
+        addOverlappingSprites(inner)
+        outer.addChild(inner)
+        scene.addChild(outer)
+
+        val command = buildRenderCommands(scene).single()
+        val innerCommand = command.group!!.commands.single()
+
+        assertEquals(0.5f, command.color.a)
+        assertEquals(0.5f, innerCommand.color.a)
+        assertEquals(2, innerCommand.group!!.commands.size)
+    }
+
+    @Test
+    fun `an effect node under a crop node puts the mask on its image, not its children`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val crop = SKCropNode().apply { maskNode = SKSpriteNode(size = Vector2(50f, 50f)) }
+        val effect = SKEffectNode()
+        addOverlappingSprites(effect)
+        crop.addChild(effect)
+        scene.addChild(crop)
+
+        val command = buildRenderCommands(scene).single()
+
+        assertTrue(command.mask != null)
+        assertTrue(command.group!!.commands.all { it.mask == null })
+    }
+
+    @Test
+    fun `an effect node's corners follow its parent's transform`() {
+        val scene = SKScene(size = Vector2(200f, 200f))
+        val parent = SKNode().apply { position = Vector2(10f, 20f) }
+        val effect = SKEffectNode().apply { xScale = 0.5f }
+        addOverlappingSprites(effect)
+        parent.addChild(effect)
+        scene.addChild(parent)
+
+        val corners = buildRenderCommands(scene).single().group!!.corners
+
+        assertEquals(listOf(Vector2(45f, 90f), Vector2(85f, 90f), Vector2(85f, 170f), Vector2(45f, 170f)), corners)
+    }
+
+    @Test
+    fun `a scene without effects enabled applies its alpha to each node and ignores its shader`() {
+        val scene =
+            SKScene(size = Vector2(200f, 200f)).apply {
+                shader = SKShader.grayscale()
+                alpha = 0.5f
+            }
+        addOverlappingSprites(scene)
+
+        val commands = buildRenderCommands(scene)
+
+        assertTrue(commands.none { it.group != null || it.shader != null })
+        assertEquals(listOf(0.5f, 0.5f), commands.map { it.color.a })
+    }
+
+    @Test
+    fun `a scene with effects enabled draws itself as one image across its size, from its background`() {
+        val shader = SKShader.grayscale()
+        val scene =
+            SKScene(size = Vector2(200f, 100f)).apply {
+                anchorPoint = Vector2(0.5f, 0.5f)
+                backgroundColor = Color.BLUE
+                shouldEnableEffects = true
+                this.shader = shader
+                blendMode = SKBlendMode.Add
+                alpha = 0.5f
+            }
+        addOverlappingSprites(scene)
+
+        val command = buildRenderCommands(scene).single()
+        val group = command.group!!
+
+        assertSame(shader, command.shader)
+        assertEquals(SKBlendMode.Add, command.blendMode)
+        assertEquals(Color.BLUE, group.background)
+        assertEquals(SKVertexColor(1f, 1f, 1f, 0.5f), command.color)
+        assertEquals(
+            listOf(Vector2(-100f, -50f), Vector2(100f, -50f), Vector2(100f, 50f), Vector2(-100f, 50f)),
+            group.corners,
+        )
+        // The scene's alpha applies to the image, not to each node.
+        assertEquals(listOf(1f, 1f), group.commands.map { it.color.a })
+    }
+
+    @Test
+    fun `a scene with effects enabled draws nothing hidden or fully transparent`() {
+        val scene = SKScene(size = Vector2(200f, 100f)).apply { shouldEnableEffects = true }
+        addOverlappingSprites(scene)
+
+        assertTrue(buildRenderCommands(scene).single().group != null)
+        scene.alpha = 0f
+        assertTrue(buildRenderCommands(scene).isEmpty())
+    }
+
+    @Test
+    fun `a scene is an effect node with effects disabled by default`() {
+        val scene: SKEffectNode = SKScene(size = Vector2(10f, 10f))
+
+        assertEquals(false, scene.shouldEnableEffects)
+        assertEquals(true, SKEffectNode().shouldEnableEffects)
+    }
 }

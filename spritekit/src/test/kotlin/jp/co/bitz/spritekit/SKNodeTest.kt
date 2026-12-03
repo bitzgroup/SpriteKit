@@ -319,14 +319,36 @@ class SKNodeTest {
     }
 
     @Test
-    fun `calculateAccumulatedFrame unions children`() {
+    fun `calculateAccumulatedFrame unions children's frames that have an area`() {
+        // Apple: a plain node at the origin with a 20x20 sprite child at (100, 100) has the
+        // accumulated frame (90, 90, 20, 20) — the node's own position isn't part of it.
         val parent = SKNode()
+        parent.addChild(SKSpriteNode(size = Vector2(20f, 20f)).apply { position = Vector2(100f, 100f) })
+        parent.addChild(SKNode().apply { position = Vector2(-10f, 0f) })
+
+        assertEquals(Rect(90f, 90f, 110f, 110f), parent.calculateAccumulatedFrame())
+    }
+
+    @Test
+    fun `calculateAccumulatedFrame without any area is a degenerate rect at the node's position`() {
+        // Apple: a node at (3, 4) with empty children at (-10, 0) and (10, 5) has the frame (3, 4, 0, 0).
+        val parent = SKNode().apply { position = Vector2(3f, 4f) }
         parent.addChild(SKNode().apply { position = Vector2(-10f, 0f) })
         parent.addChild(SKNode().apply { position = Vector2(10f, 5f) })
 
-        val frame = parent.calculateAccumulatedFrame()
+        assertEquals(Rect(3f, 4f, 3f, 4f), parent.calculateAccumulatedFrame())
+    }
 
-        assertEquals(Rect(-10f, 0f, 10f, 5f), frame)
+    @Test
+    fun `calculateAccumulatedFrame passes through empty nodes and includes hidden ones`() {
+        // Apple: (50, 50) > (10, 10) > a 4x4 sprite at (20, 20) has the frame (78, 78, 4, 4).
+        val outer = SKNode().apply { position = Vector2(50f, 50f) }
+        val inner = SKNode().apply { position = Vector2(10f, 10f) }
+        outer.addChild(inner)
+        inner.addChild(SKSpriteNode(size = Vector2(4f, 4f)).apply { position = Vector2(20f, 20f) })
+        inner.isHidden = true
+
+        assertEquals(Rect(78f, 78f, 82f, 82f), outer.calculateAccumulatedFrame())
     }
 
     @Test

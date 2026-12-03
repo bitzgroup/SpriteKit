@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.opengl.GLES20
 import android.opengl.GLUtils
-import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -239,23 +238,29 @@ internal class SKProgramBinding(
 
 /**
  * Where one [SKSceneRenderer] call draws: a framebuffer of [width]x[height] pixels (`0`, the view's
- * own), a `glViewport` of [viewportSize] at [viewportOffset] showing [projection], each vertex's
- * alpha scaled by [globalAlpha] and everything clipped to [outerClip]. Also tracks which
- * [SKRenderMask] each of the renderer's mask framebuffers holds while it draws.
+ * own), a `glViewport` of [viewportSize] at [viewportOffset], into whose pixels [toPixels] maps the
+ * commands' vertices, each vertex's alpha scaled by [globalAlpha] and everything clipped to
+ * [outerClip]. [depth] counts the [SKRenderGroup]s it's drawn inside: each depth has mask
+ * framebuffers of its own, so a group's crop nodes leave those of the target drawing it alone.
+ * Also tracks which [SKRenderMask] each of them holds while it draws.
  */
 @Suppress("LongParameterList")
 private class SKDrawTarget(
     val framebuffer: Int,
     val width: Int,
     val height: Int,
-    val projection: SKSceneProjection,
+    val toPixels: SKAffineTransform,
     val viewportOffset: Vector2,
     val viewportSize: Vector2,
     val globalAlpha: Float = 1f,
     val outerClip: Rect? = null,
+    val depth: Int = 0,
 ) {
     val masksInSlots = mutableListOf<SKRenderMask?>()
     val slots = IdentityHashMap<SKRenderMask, Int>()
+
+    /** [toPixels] into GL's clip space: the vertex shader's `u_MVP`. */
+    val mvp: FloatArray = toPixels.toClipSpace(viewportSize.x, viewportSize.y)
 
     fun bind(framebuffer: Int) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
@@ -278,7 +283,9 @@ private class SKDrawTarget(
  *
  * Content under an [SKCropNode] is drawn with its mask's coverage multiplied in: the mask's
  * commands are first drawn, as coverage, into a framebuffer the size of the one being drawn into,
- * one per level of nesting, which the content samples pixel for pixel.
+ * one per level of nesting, which the content samples pixel for pixel. A command drawing an
+ * [SKRenderGroup] (an [SKEffectNode]'s children) first draws the group into a framebuffer of its
+ * own, at the resolution it's drawn at, and then draws that as its texture.
  *
  * Not part of the public API — an [SKView] implementation detail. Touches real
  * `GLES20`/`GLUtils`/`Matrix` calls throughout, so — unlike this file's siblings — it isn't
@@ -289,9 +296,14 @@ internal class SKSceneRenderer {
     private lateinit var maskBinding: SKProgramBinding
     private var whiteTextureId = 0
 
-    /** The framebuffers masks are drawn into, by [maskSlot]. */
-    private val maskFramebuffers = mutableListOf<SKOffscreenFramebuffer?>()
-    private val mvpMatrix = FloatArray(16)
+    /** The framebuffers masks are drawn into, by [SKDrawTarget.depth], then [maskSlot]. */
+    private val maskFramebuffers = mutableListOf<MutableList<SKOffscreenFramebuffer?>>()
+
+    /** Framebuffers [SKRenderGroup]s were drawn into, kept for the next group of the same size. */
+    private val idleGroupFramebuffers = ArrayDeque<SKOffscreenFramebuffer>()
+
+    /** The largest texture side GL allows, which bounds a group's image. */
+    private var maxTextureSize = 0
     private var vertexBuffer = allocateVertexBuffer(64 * FLOATS_PER_VERTEX)
 
     /** When this renderer started, which a shader's `u_time` counts seconds from. */
@@ -304,6 +316,8 @@ internal class SKSceneRenderer {
         whiteTextureId = createWhiteTexture()
         // A new context: the old framebuffers went with the old one.
         maskFramebuffers.clear()
+        idleGroupFramebuffers.clear()
+        maxTextureSize = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
     }
 
     /**
@@ -345,9 +359,9 @@ internal class SKSceneRenderer {
                 viewHeight,
                 hasCamera = scene.camera != null,
             )
-        Matrix.orthoM(mvpMatrix, 0, projection.left, projection.right, projection.bottom, projection.top, -1f, 1f)
-
         val size = viewportSize ?: Vector2(viewWidth.toFloat(), viewHeight.toFloat())
+        val toPixels = SKAffineTransform.fromProjection(projection, size.x, size.y)
+        val target = SKDrawTarget(0, viewWidth, viewHeight, toPixels, viewportOffset, size, globalAlpha, outerClip)
         GLES20.glViewport(viewportOffset.x.toInt(), viewportOffset.y.toInt(), size.x.toInt(), size.y.toInt())
 
         if (clearFirst) {
@@ -360,7 +374,7 @@ internal class SKSceneRenderer {
             val clear = backgroundClearColor(scene.backgroundColor, allowsTransparency)
             GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
             val area = outerClip ?: Rect(projection.left, projection.bottom, projection.right, projection.top)
-            applyScissor(area, projection, viewportOffset, size)
+            applyScissor(area, target)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         }
@@ -370,7 +384,6 @@ internal class SKSceneRenderer {
             val unitsPerPixel = (projection.right - projection.left) / size.x
             commands = commands + physicsOutlineCommands(scene, scene.camera ?: scene, unitsPerPixel)
         }
-        val target = SKDrawTarget(0, viewWidth, viewHeight, projection, viewportOffset, size, globalAlpha, outerClip)
         val statistics = drawCommands(commands, resourceRegistry, target, target.framebuffer)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
         return statistics
@@ -386,12 +399,10 @@ internal class SKSceneRenderer {
         viewHeight: Int,
         resourceRegistry: SKResourceRegistry,
     ) {
-        val width = viewWidth.toFloat()
-        val height = viewHeight.toFloat()
-        Matrix.orthoM(mvpMatrix, 0, 0f, width, 0f, height, -1f, 1f)
+        val size = Vector2(viewWidth.toFloat(), viewHeight.toFloat())
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
-        val projection = SKSceneProjection(left = 0f, right = width, bottom = 0f, top = height)
-        val target = SKDrawTarget(0, viewWidth, viewHeight, projection, Vector2.Zero, Vector2(width, height))
+        val toPixels = SKAffineTransform(1f, 0f, 0f, 1f, 0f, 0f)
+        val target = SKDrawTarget(0, viewWidth, viewHeight, toPixels, Vector2.Zero, size)
         drawCommands(commands, resourceRegistry, target, target.framebuffer)
     }
 
@@ -421,10 +432,9 @@ internal class SKSceneRenderer {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             // `top` is the rect's smaller y (see Rect): the bottom edge of the image.
             val projection = SKSceneProjection(area.left, area.right, area.top, area.bottom)
-            Matrix.orthoM(mvpMatrix, 0, projection.left, projection.right, projection.bottom, projection.top, -1f, 1f)
             val size = Vector2(pixelWidth.toFloat(), pixelHeight.toFloat())
-            val target =
-                SKDrawTarget(framebuffer.framebuffer, pixelWidth, pixelHeight, projection, Vector2.Zero, size)
+            val toPixels = SKAffineTransform.fromProjection(projection, size.x, size.y)
+            val target = SKDrawTarget(framebuffer.framebuffer, pixelWidth, pixelHeight, toPixels, Vector2.Zero, size)
             drawCommands(commands, resourceRegistry, target, target.framebuffer)
             framebuffer.bind()
             return framebuffer.readBitmap()
@@ -437,7 +447,8 @@ internal class SKSceneRenderer {
     /**
      * Draws [commands] into [destination] (a framebuffer in [target]'s size), as coverage when
      * [maskPass] — one of a mask's commands — or else as color. Each run under a mask first makes
-     * sure that mask is drawn ([drawMask]).
+     * sure that mask is drawn ([drawMask]), and a command drawing a group first draws the group
+     * ([drawGroup]).
      */
     private fun drawCommands(
         commands: List<SKRenderCommand>,
@@ -451,6 +462,13 @@ internal class SKSceneRenderer {
         var index = 0
         while (index < commands.size) {
             val run = takeRun(commands, index)
+            val image =
+                run.first().group?.let {
+                    val (framebuffer, groupStatistics) = drawGroup(it, resourceRegistry, target) ?: return@let null
+                    statistics += groupStatistics
+                    target.bind(destination)
+                    framebuffer
+                }
             val mask = run.first().mask
             val maskTexture =
                 mask?.let {
@@ -459,13 +477,55 @@ internal class SKSceneRenderer {
                     framebuffer.texture
                 }
             GLES20.glEnable(GLES20.GL_BLEND)
-            drawRun(run, resourceRegistry, target, maskTexture, maskPass)
-            val quads = run.sumOf { it.vertices.size } / VERTICES_PER_QUAD
-            statistics += SKRenderStatistics(drawCount = 1, quadCount = quads)
+            if (run.first().group == null || image != null) {
+                drawRun(run, resourceRegistry, target, maskTexture, maskPass, image?.texture)
+                val quads = run.sumOf { it.vertices.size } / VERTICES_PER_QUAD
+                statistics += SKRenderStatistics(drawCount = 1, quadCount = quads)
+            }
+            image?.let(idleGroupFramebuffers::addLast)
             index += run.size
         }
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         return statistics
+    }
+
+    /**
+     * Draws [group] into a framebuffer as large as its image is drawn into [outer] (see
+     * [SKRenderGroup.imageSize]), cleared to its background, and returns it — to put back in
+     * [idleGroupFramebuffers] once drawn — with what drawing it cost; `null` when its corners have
+     * no area. Leaves a framebuffer other than [outer]'s bound.
+     */
+    private fun drawGroup(
+        group: SKRenderGroup,
+        resourceRegistry: SKResourceRegistry,
+        outer: SKDrawTarget,
+    ): Pair<SKOffscreenFramebuffer, SKRenderStatistics>? {
+        val (width, height) = group.imageSize(outer.toPixels, maxTextureSize)
+        val toImage = group.toImage(width, height) ?: return null
+        val framebuffer = groupFramebuffer(width, height)
+        framebuffer.bind()
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        val clear = backgroundClearColor(group.background ?: Color.TRANSPARENT, allowsTransparency = true)
+        GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        val size = Vector2(width.toFloat(), height.toFloat())
+        val target =
+            SKDrawTarget(framebuffer.framebuffer, width, height, toImage, Vector2.Zero, size, depth = outer.depth + 1)
+        return framebuffer to drawCommands(group.commands, resourceRegistry, target, target.framebuffer)
+    }
+
+    /**
+     * An idle group framebuffer of [width]x[height], or else a new one, first releasing the oldest
+     * idle ones while [MAX_IDLE_GROUP_FRAMEBUFFERS] are kept.
+     */
+    private fun groupFramebuffer(
+        width: Int,
+        height: Int,
+    ): SKOffscreenFramebuffer {
+        val index = idleGroupFramebuffers.indexOfFirst { it.width == width && it.height == height }
+        if (index >= 0) return idleGroupFramebuffers.removeAt(index)
+        while (idleGroupFramebuffers.size >= MAX_IDLE_GROUP_FRAMEBUFFERS) idleGroupFramebuffers.removeFirst().release()
+        return SKOffscreenFramebuffer(width, height)
     }
 
     /**
@@ -479,7 +539,7 @@ internal class SKSceneRenderer {
         target: SKDrawTarget,
     ): SKOffscreenFramebuffer {
         val slot = maskSlot(mask, target)
-        val framebuffer = maskFramebuffer(slot, target.width, target.height)
+        val framebuffer = maskFramebuffer(target.depth, slot, target.width, target.height)
         if (target.masksInSlots.getOrNull(slot) === mask) return framebuffer
         target.bind(framebuffer.framebuffer)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -501,32 +561,40 @@ internal class SKSceneRenderer {
             (inner.maxOfOrNull { maskSlot(it, target) } ?: -1) + 1
         }
 
-    /** The mask framebuffer for [slot], (re)created at [width]x[height] if it isn't that size. */
+    /**
+     * The mask framebuffer for [slot] at [depth], (re)created at [width]x[height] if it isn't that
+     * size.
+     */
     private fun maskFramebuffer(
+        depth: Int,
         slot: Int,
         width: Int,
         height: Int,
     ): SKOffscreenFramebuffer {
-        while (maskFramebuffers.size <= slot) maskFramebuffers += null
-        val existing = maskFramebuffers[slot]
+        while (maskFramebuffers.size <= depth) maskFramebuffers += mutableListOf<SKOffscreenFramebuffer?>()
+        val framebuffers = maskFramebuffers[depth]
+        while (framebuffers.size <= slot) framebuffers += null
+        val existing = framebuffers[slot]
         if (existing != null && existing.width == width && existing.height == height) return existing
         existing?.release()
-        return SKOffscreenFramebuffer(width, height).also { maskFramebuffers[slot] = it }
+        return SKOffscreenFramebuffer(width, height).also { framebuffers[slot] = it }
     }
 
     /**
      * Draws [run], multiplied by [maskTexture]'s coverage when it isn't `null`, and as coverage
-     * itself when [maskPass].
+     * itself when [maskPass]; with [image], a group's, as its texture.
      */
+    @Suppress("LongParameterList")
     private fun drawRun(
         run: List<SKRenderCommand>,
         resourceRegistry: SKResourceRegistry,
         target: SKDrawTarget,
         maskTexture: Int?,
         maskPass: Boolean,
+        image: Int? = null,
     ) {
         val first = run.first()
-        applyScissor(target.outerClip, target.projection, target.viewportOffset, target.viewportSize)
+        applyScissor(target.outerClip, target)
         if (maskPass) applyBlendMode(SKBlendMode.Alpha) else applyBlendMode(first.blendMode)
 
         val binding =
@@ -537,10 +605,10 @@ internal class SKSceneRenderer {
                 else -> defaultBinding
             }
         GLES20.glUseProgram(binding.program)
-        GLES20.glUniformMatrix4fv(binding.mvpUniform, 1, false, mvpMatrix, 0)
+        GLES20.glUniformMatrix4fv(binding.mvpUniform, 1, false, target.mvp, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId(first.texture, resourceRegistry))
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, image ?: textureId(first.texture, resourceRegistry))
         GLES20.glUniform1i(binding.textureUniform, 0)
         if (binding.builtInTextureUniform >= 0) GLES20.glUniform1i(binding.builtInTextureUniform, 0)
         if (binding.timeUniform >= 0) {
@@ -779,7 +847,7 @@ internal class SKSceneRenderer {
  * Groups the run of consecutive commands, starting at [startIndex], sharing a texture, blend
  * mode, mask, way of covering a mask, and [SKRenderCommand.shader] (by reference — a run draws
  * with exactly one linked GL program, so a shader change always starts a new run, same as a
- * texture change does).
+ * texture change does). A command drawing a group is a run of its own.
  */
 private fun takeRun(
     commands: List<SKRenderCommand>,
@@ -792,7 +860,9 @@ private fun takeRun(
             command.blendMode == first.blendMode &&
             command.mask === first.mask &&
             command.masksByThreshold == first.masksByThreshold &&
-            command.shader === first.shader
+            command.shader === first.shader &&
+            command.group == null &&
+            first.group == null
     var end = startIndex + 1
     while (end < commands.size && batchesWithFirst(commands[end])) {
         end++
@@ -802,30 +872,28 @@ private fun takeRun(
 
 /**
  * Enables/configures (or disables) `GL_SCISSOR_TEST` for [clipRect] — in the same space as
- * render command vertices — mapped through [projection] into the `glViewport` at
- * [viewportOffset] of [viewportSize], in `glScissor`'s window-pixel, bottom-left-origin
- * coordinates (the scissor box, unlike the vertices, isn't moved by the viewport). `null`
- * disables scissoring. For transition panels.
+ * render command vertices — mapped through [target]'s [SKDrawTarget.toPixels] (an axis-aligned
+ * mapping, for the view's own targets) into its `glViewport`, in `glScissor`'s window-pixel,
+ * bottom-left-origin coordinates (the scissor box, unlike the vertices, isn't moved by the
+ * viewport). `null` disables scissoring. For transition panels.
  */
 private fun applyScissor(
     clipRect: Rect?,
-    projection: SKSceneProjection,
-    viewportOffset: Vector2,
-    viewportSize: Vector2,
+    target: SKDrawTarget,
 ) {
     if (clipRect == null) {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         return
     }
-    val scaleX = viewportSize.x / (projection.right - projection.left)
-    val scaleY = viewportSize.y / (projection.top - projection.bottom)
-    val x = viewportOffset.x + (clipRect.left - projection.left) * scaleX
     // clipRect.top is the smaller-y (this library's Rect is normalized left<=right/top<=bottom),
     // which in this y-up world is the visually *lower* edge -- matching glScissor's own
     // bottom-left-origin y parameter directly, with no flip needed.
-    val y = viewportOffset.y + (clipRect.top - projection.bottom) * scaleY
-    val width = (clipRect.right - clipRect.left) * scaleX
-    val height = (clipRect.bottom - clipRect.top) * scaleY
+    val lower = target.toPixels.apply(Vector2(clipRect.left, clipRect.top))
+    val upper = target.toPixels.apply(Vector2(clipRect.right, clipRect.bottom))
+    val x = target.viewportOffset.x + lower.x
+    val y = target.viewportOffset.y + lower.y
+    val width = upper.x - lower.x
+    val height = upper.y - lower.y
     GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
     GLES20.glScissor(x.toInt(), y.toInt(), width.toInt().coerceAtLeast(0), height.toInt().coerceAtLeast(0))
 }
@@ -926,6 +994,9 @@ private fun compileShader(
 }
 
 private const val NANOS_PER_SECOND = 1_000_000_000f
+
+/** How many idle group framebuffers [SKSceneRenderer] keeps for later groups. */
+private const val MAX_IDLE_GROUP_FRAMEBUFFERS = 4
 
 private fun allocateVertexBuffer(floatCapacity: Int): FloatBuffer =
     ByteBuffer

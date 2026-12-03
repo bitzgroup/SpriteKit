@@ -45,8 +45,10 @@ back to the default program rather than crashing the render thread; ships with o
 tile maps: `SKTileSetType`) are complete — the internal
 renderer (`SKSceneRenderer`) draws sprites/labels/shapes/particles/tile maps through one
 generalized triangle-list pipeline,
-camera-relative, with `SKCropNode` content masked per pixel by an offscreen mask framebuffer, and
-custom `SKShader`s on sprites, shapes and emitters taking Apple's shader source unchanged. See
+camera-relative, with `SKCropNode` content masked per pixel by an offscreen mask framebuffer,
+`SKEffectNode` children (and an `SKScene` with effects enabled) drawn as one offscreen image, and
+custom `SKShader`s on sprites, shapes, emitters and effect nodes taking Apple's shader source
+unchanged. See
 [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full phase-by-phase plan and progress checklist, and
 [`docs/PARITY_GAP_PLAN.md`](docs/PARITY_GAP_PLAN.md) for the post-roadmap Apple-parity gap list and
 which of its items have landed.
