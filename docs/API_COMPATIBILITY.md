@@ -956,8 +956,14 @@ categories recur throughout and are called out once here rather than per item:
   (typically a `SoundPool` use case on Apple/elsewhere, for short fire-and-forget sound effects).
   One `MediaPlayer` per `SKAudioNode` matches Apple's own persistent 1:1 node-to-player model more
   directly than `SoundPool`'s shared-pool model would.
-- **No positional/spatial audio** — no distance attenuation, panning, or `SKNode` position
-  influencing playback; deferred, see `docs/ROADMAP.md`.
+- **Positional audio** (`SKAudioNode.isPositional`, `SKScene.listener`) is Apple's, recorded on
+  iOS/tvOS simulators: an `SKAudioNode`'s sound fades with its distance from the listener's
+  position in the scene — or from the listener's own position if it isn't in the scene, or from
+  the scene's origin without a listener — by Apple's inverse-distance model, `60 / distance`
+  with the distance clamped to 60–400 points, times the node's `volume`. As on Apple, the scene's
+  `anchorPoint` and the listener's rotation change nothing, and there's no panning between the
+  left and right channels. Deviation: on Apple's simulators `isPositional = false` changes
+  nothing; here such a node plays unfaded, as Apple documents. The fade is updated once a frame.
 - **`SKAction.playSoundFileNamed`'s reported `duration` is always `0`** — the real clip length
   isn't known until `MediaPlayer` actually starts playing it, so unlike every other `SKAction`,
   its progress isn't duration-driven; `waitForCompletion` instead polls the underlying player's

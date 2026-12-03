@@ -314,4 +314,100 @@ class SKAudioNodeTest {
 
         assertEquals(1, handles.size)
     }
+
+    // Positional audio, as recorded on iOS/tvOS simulators (tic-tac-toe's
+    // SKAudioPositionalParityTests): 60 / distance, the distance clamped to 60..400.
+
+    private fun playingIn(
+        scene: SKScene,
+        at: Vector2,
+        parent: SKNode = scene,
+    ): SKAudioNode =
+        SKAudioNode("tone.caf").also {
+            it.position = at
+            parent.addChild(it)
+            stepAudioNodes(scene)
+        }
+
+    @Test
+    fun `audioAttenuation is Apple's inverse-distance model`() {
+        assertEquals(1f, audioAttenuation(0f))
+        assertEquals(1f, audioAttenuation(60f))
+        assertEquals(0.6f, audioAttenuation(100f), 1e-6f)
+        assertEquals(0.2f, audioAttenuation(300f), 1e-6f)
+        assertEquals(0.15f, audioAttenuation(400f), 1e-6f)
+        assertEquals(0.15f, audioAttenuation(1000f), 1e-6f)
+    }
+
+    @Test
+    fun `without a listener a sound fades with its distance from the scene's origin`() {
+        val scene = SKScene(size = Vector2(400f, 400f))
+        scene.anchorPoint = Vector2(0.5f, 0.5f)
+        val audio = playingIn(scene, Vector2(300f, 0f))
+        assertEquals(0.2f, handles.single().recordedVolume, 1e-6f)
+
+        audio.position = Vector2(0f, 100f)
+        stepAudioNodes(scene)
+        assertEquals(0.6f, handles.single().recordedVolume, 1e-6f)
+    }
+
+    @Test
+    fun `with a listener a sound fades with its distance from the listener in the scene`() {
+        val scene = SKScene(size = Vector2(400f, 400f))
+        val holder =
+            SKNode().also {
+                it.position = Vector2(100f, 0f)
+                it.setScale(3f)
+            }
+        scene.addChild(holder)
+        val listener = SKNode().also { it.position = Vector2(20f, 0f) } // (160, 0) in the scene
+        holder.addChild(listener)
+        scene.listener = listener
+        listener.zRotation = 1f
+
+        playingIn(scene, Vector2(460f, 0f))
+        assertEquals(0.2f, handles.single().recordedVolume, 1e-6f)
+    }
+
+    @Test
+    fun `a listener outside the scene is taken at its own position`() {
+        val scene = SKScene(size = Vector2(400f, 400f))
+        scene.listener = SKNode().also { it.position = Vector2(200f, 0f) }
+
+        playingIn(scene, Vector2.Zero)
+        assertEquals(0.3f, handles.single().recordedVolume, 1e-6f)
+    }
+
+    @Test
+    fun `the node's position in the scene counts, and volume multiplies the fade`() {
+        val scene = SKScene(size = Vector2(400f, 400f))
+        val parent =
+            SKNode().also {
+                it.position = Vector2(50f, 0f)
+                it.setScale(2f)
+            }
+        scene.addChild(parent)
+        val audio = playingIn(scene, Vector2(50f, 0f), parent) // (150, 0) in the scene
+        assertEquals(0.4f, handles.single().recordedVolume, 1e-6f)
+
+        audio.volume = 0.5f
+        assertEquals(0.2f, handles.single().recordedVolume, 1e-6f)
+    }
+
+    @Test
+    fun `a node that isn't positional plays at its volume`() {
+        val scene = SKScene(size = Vector2(400f, 400f))
+        val audio =
+            SKAudioNode("tone.caf").also {
+                it.isPositional = false
+                it.position = Vector2(300f, 0f)
+            }
+        scene.addChild(audio)
+        stepAudioNodes(scene)
+        assertEquals(1f, handles.single().recordedVolume)
+
+        audio.isPositional = true
+        stepAudioNodes(scene)
+        assertEquals(0.2f, handles.single().recordedVolume, 1e-6f)
+    }
 }

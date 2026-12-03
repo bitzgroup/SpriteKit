@@ -130,6 +130,14 @@ public open class SKScene(
      */
     public var camera: SKCameraNode? = null
 
+    /**
+     * The node [SKAudioNode]s are heard from — Apple's `listener`. As on Apple (verified on
+     * iOS/tvOS simulators), a node's sound fades with its distance from this node's position in
+     * the scene, or from its own position if it isn't in the scene. With none (the default), from
+     * the scene's origin. Its rotation changes nothing.
+     */
+    public var listener: SKNode? = null
+
     /** This scene's rigid-body simulation -- gravity/speed plus whatever [SKNode.physicsBody]s are in the tree. */
     public val physicsWorld: SKPhysicsWorld = SKPhysicsWorld().also { it.scene = this }
 

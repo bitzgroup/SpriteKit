@@ -1,5 +1,7 @@
 package jp.co.bitz.spritekit
 
+import kotlin.math.hypot
+
 /**
  * Every [SKAudioNode] in [node]'s subtree, skipping [SKNode.isPaused] subtrees -- the same scope
  * every other per-frame collector in this library uses.
@@ -14,14 +16,40 @@ private fun collectAudioNodes(
     return out
 }
 
+/** Within this distance from the listener, in points, a sound plays at full volume (Apple's reference distance). */
+internal const val AUDIO_REFERENCE_DISTANCE: Float = 60f
+
+/** Beyond this distance, in points, a sound fades no further (Apple's maximum distance). */
+internal const val AUDIO_MAXIMUM_DISTANCE: Float = 400f
+
 /**
- * Starts every [SKAudioNode] in [scene] whose [SKAudioNode.autoplayLooped] is `true` and hasn't
- * already auto-started -- called once per frame by [SKView], alongside `stepTileMaps`. Only
- * triggers once per node's lifetime in the tree, matching Apple's "plays automatically once added
- * to the scene" contract (not a continuous re-trigger if later paused/stopped).
+ * How much a positional sound [distance] points from the listener fades — Apple's inverse-distance
+ * model, recorded on iOS/tvOS simulators: `60 / distance`, with the distance clamped to `60..400`.
+ */
+internal fun audioAttenuation(distance: Float): Float =
+    AUDIO_REFERENCE_DISTANCE / distance.coerceIn(AUDIO_REFERENCE_DISTANCE, AUDIO_MAXIMUM_DISTANCE)
+
+/** Where [node] is in its topmost ancestor's space: its own position if it has no parent. */
+private fun positionInRootSpace(node: SKNode): Vector2 = node.parent?.pointToRootSpace(node.position) ?: node.position
+
+/**
+ * Fades every [SKAudioNode] in [scene] by its distance from [SKScene.listener] (see
+ * [audioAttenuation]), then starts each one whose [SKAudioNode.autoplayLooped] is `true` and
+ * hasn't already auto-started -- called once per frame by [SKView], alongside `stepTileMaps`.
+ * Autoplay only triggers once per node's lifetime in the tree, matching Apple's "plays
+ * automatically once added to the scene" contract (not a continuous re-trigger if later
+ * paused/stopped).
  */
 internal fun stepAudioNodes(scene: SKScene) {
+    val listener = scene.listener?.let(::positionInRootSpace) ?: Vector2.Zero
     for (audioNode in collectAudioNodes(scene)) {
+        audioNode.attenuation =
+            if (audioNode.isPositional) {
+                val position = positionInRootSpace(audioNode)
+                audioAttenuation(hypot(position.x - listener.x, position.y - listener.y))
+            } else {
+                1f
+            }
         if (audioNode.autoplayLooped && !audioNode.hasAutoStarted) {
             audioNode.hasAutoStarted = true
             audioNode.play()
