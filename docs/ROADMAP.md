@@ -468,7 +468,8 @@ algorithms (steering, noise, Gaussian sampling).
       sounds into `cacheDir` to work around it.) See `docs/API_COMPATIBILITY.md`. `autoplayLooped` (Apple's combined "plays automatically AND
       loops" flag) is driven by a new per-frame `stepAudioNodes(scene)` (mirroring
       `stepEmitters`/`stepTileMaps`), triggering exactly once per node's lifetime. Positional/
-      spatial audio is **out of scope**, same as originally scoped
+      spatial audio was **out of scope** at the time, same as originally scoped; `isPositional`
+      and `SKScene.listener` have been implemented since (see `docs/PARITY_GAP_PLAN.md` U1)
 - [x] `SKAction.play`/`pause`/`stop`/`changeVolume(to:duration:)`/`changePlaybackRate(to:duration:)`
       — no-ops when run on anything but an `SKAudioNode`. Reuses the existing frame-stepped
       `SKAction`/`SKActionExecution` machinery unchanged; `changeVolume`/`changePlaybackRate`

@@ -538,7 +538,7 @@ public open class SKNode {
     }
 
     /** Walks up from this node to its topmost ancestor, transforming [point] into that ancestor's local space. */
-    private fun pointToRootSpace(point: Vector2): Vector2 {
+    internal fun pointToRootSpace(point: Vector2): Vector2 {
         var result = point
         var node: SKNode = this
         while (true) {
