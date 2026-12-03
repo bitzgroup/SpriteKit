@@ -79,7 +79,7 @@ Priorities:
 | ~~N2~~ | ~~`SKNode.speed`~~ | **Done**, verified on iOS/tvOS simulators (inherited multiplicatively; `0` stops actions without removing them). | P1 |
 | ~~N3~~ | ~~`childNode(withName:)` search syntax (`//`, `/`, `..`, `*`, `[a-z]`), `subscript(_:)`~~ | **Done**, including Apple's result order (`//` lists a node's children before searching deeper), verified on iOS/tvOS simulators. `subscript` is the `get` operator. | P1 |
 | ~~N4~~ | ~~`copy()`~~ | **Done** as an `open fun copy()` per node class (no general `NSCopying`), verified on iOS/tvOS simulators: a deep copy, detached; a new physics body and `userData` map, shared constraints and textures; running actions start over; references within the copy (a scene's camera, a crop node's mask) point at the copies. A subclass of your own overrides `copy()` via `copyInto` to keep its class. | P2 |
-| N5 | `SKReachConstraints`, `SKNode.reachConstraints`, `SKAction.reach(to:…)` | Inverse kinematics. | P3 |
+| ~~N5~~ | ~~`SKReachConstraints`, `SKNode.reachConstraints`, `SKAction.reach(to:…)`~~ | **Done**, recorded on iOS/tvOS simulators (the sample app's `SKReachParityTests`, stepping frames through an `SKRenderer`): the pose is solved once when the action starts, by cyclic coordinate descent from the end node's parent to the root node. It skips turns under 0.25° and stops within a point of the target or when a pass turns nothing, keeping each rotation within `-π..π` and the joint's limits; the joints then turn linearly to it. Bones ignore scale. A velocity's duration is set when the action is made, from the root's chain of first children: the end node's path measured over the first seven eighths of the way. The port reproduces all 32 recorded poses. | P3 |
 
 ### 2.4 Sprites, textures, shapes, labels
 
@@ -147,7 +147,7 @@ Missing `SKAction` factories (everything else in Apple's list is present):
 | Class | Recommendation |
 | --- | --- |
 | ~~`SKSceneDelegate`~~, `SKViewDelegate` | ~~Add (S2)~~ done; add `SKViewDelegate` (V5) |
-| `SKReachConstraints` | P3 (N5) |
+| ~~`SKReachConstraints`~~ | ~~P3 (N5)~~ done |
 | ~~`SKMutableTexture`~~ | ~~P3 (T3)~~ done |
 | `SKTransformNode`, `SK3DNode`, `SKRenderer` | Record as out of scope (3D transform / SceneKit / Metal) |
 | `SKRegion`, ~~`SKAttribute`/`SKAttributeValue`~~ (landed with R4), `SKWarpGeometry`, `SKLightNode`, `SKVideoNode`, `SKReferenceNode` | Already recorded as out of scope |

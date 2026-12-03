@@ -26,6 +26,9 @@ internal sealed class SKActionKind {
 
     data class RotateBy(val delta: Float) : SKActionKind()
 
+    /** Inverse kinematics toward [target] (in the root's topmost ancestor's space) or [targetNode]. */
+    data class Reach(val target: Vector2?, val targetNode: SKNode?, val rootNode: SKNode) : SKActionKind()
+
     data class ResizeTo(val size: Vector2) : SKActionKind()
 
     /** A `null` dimension is left alone. */

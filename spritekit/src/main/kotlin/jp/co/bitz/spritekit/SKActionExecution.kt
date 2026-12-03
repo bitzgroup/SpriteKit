@@ -285,6 +285,7 @@ private fun applyTransformEffect(
             // Interpolated back from the target, so the rotation ends exactly on it, as Apple's does.
             node.zRotation = kind.angle - delta * (1f - progress)
         }
+        is SKActionKind.Reach -> applyReach(state, kind, node, progress)
         is SKActionKind.RotateBy -> {
             val from = state.captureOnce { node.zRotation }
             node.zRotation = from + kind.delta * progress
@@ -494,4 +495,35 @@ private fun randomWait(
     val halfRangeNanos = range.inWholeNanoseconds / 2
     val jitterNanos = if (halfRangeNanos > 0) Random.nextLong(-halfRangeNanos, halfRangeNanos + 1) else 0L
     return (duration.inWholeNanoseconds + jitterNanos).coerceAtLeast(0L).nanoseconds
+}
+
+/** The joints a reach turns, and the rotations it turns them from and to. */
+private class SKReachPlan(
+    val joints: List<SKNode>,
+    val from: FloatArray,
+    val to: FloatArray,
+)
+
+/** Solves the pose once, when the action starts, then turns each joint linearly toward it. */
+private fun applyReach(
+    state: SKActionState,
+    kind: SKActionKind.Reach,
+    node: SKNode,
+    progress: Float,
+) {
+    val plan =
+        state.captureOnce {
+            val joints = reachJoints(node, kind.rootNode)
+            val from = FloatArray(joints.size) { joints[it].zRotation }
+            if (joints.isEmpty()) {
+                SKReachPlan(joints, from, from)
+            } else {
+                val target = kind.targetNode?.let(::reachTargetPosition) ?: kind.target ?: Vector2.Zero
+                SKReachPlan(joints, from, solveReach(reachChain(joints, node), from, target))
+            }
+        }
+    for (i in plan.joints.indices) {
+        plan.joints[i].zRotation =
+            if (progress >= 1f) plan.to[i] else plan.from[i] + (plan.to[i] - plan.from[i]) * progress
+    }
 }

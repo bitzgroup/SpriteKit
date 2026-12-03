@@ -494,6 +494,18 @@ categories recur throughout and are called out once here rather than per item:
   doesn't reverse the `Path` object itself (`android.graphics.Path` has no public API for that) —
   it flips an internal "traverse back to front" flag instead, which produces the same visible
   motion. Like `flattenPath`, it touches real `Path`/`PathMeasure` APIs and isn't unit-tested.
+- **`SKAction.reach` solves as Apple's does** (recorded on iOS/tvOS simulators): when the action
+  starts, the pose is solved once by cyclic coordinate descent. Each joint turns in turn, from
+  the end node's parent up to the root node, to point the end node at the target. A turn under
+  0.25° is skipped. Solving stops once the end node is within a point of the target, or when a
+  whole pass turns nothing. Each rotation is kept within `-π..π` and the joint's
+  `reachConstraints`. The joints then turn linearly to the solved pose. As in Apple's solver,
+  bones are the children's positions with scale left out, and a target in line with a joint and
+  the end node turns that joint nothing. The `velocity` forms work out their duration when the
+  action is made, as Apple's do: the root node's chain of first children is solved, and the end
+  node's path to that pose is measured as the chords between its places at 0, 1/8, …, 7/8 of the
+  way, then divided by the velocity. Without children, it takes no time. A solve makes at most 100
+  passes, a limit Apple's never showed. `reversed()` gives the same reach.
 
 ## Camera, effects, crop, constraints (`SKCameraNode`, `SKEffectNode`, `SKCropNode`, `SKConstraint`)
 
@@ -1028,4 +1040,3 @@ categories recur throughout and are called out once here rather than per item:
 - **`SK3DNode`** — SceneKit content inside a scene; there is no SceneKit on Android.
 - **`SKRenderer`** — rendering a scene into a caller-supplied Metal command buffer; this library
   draws only through `SKView`.
-- **`SKReachConstraints`** / `SKAction.reach(to:…)` — inverse kinematics.

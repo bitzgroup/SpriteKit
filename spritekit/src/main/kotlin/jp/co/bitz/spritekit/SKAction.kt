@@ -140,6 +140,63 @@ public class SKAction internal constructor(
             shortestUnitArc: Boolean = false,
         ): SKAction = SKAction(duration, SKActionKind.RotateTo(angle, shortestUnitArc))
 
+        /**
+         * Turns the joints from this node's parent up to [rootNode] so this node reaches
+         * [to], in scene coordinates — Apple's `reach(to:rootNode:duration:)`. As on Apple
+         * (verified on iOS/tvOS simulators), the pose is solved once when the action starts, by
+         * cyclic coordinate descent within each joint's [SKNode.reachConstraints], and each joint
+         * then turns linearly to it over [duration]. The bones are the joints' children's
+         * positions, with scale left out, as in Apple's solver. If [rootNode] isn't an ancestor
+         * of this node, nothing turns. [reversed] gives the same reach.
+         */
+        public fun reach(
+            to: Vector2,
+            rootNode: SKNode,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.Reach(to, null, rootNode))
+
+        /**
+         * As `reach(to, rootNode, duration)`, taking as long as the end node's path at [velocity]
+         * points a second — Apple's `reach(to:rootNode:velocity:)`. As on Apple, the duration is
+         * worked out when the action is made, for the chain of first children down from
+         * [rootNode]: the end node's path to the solved pose, measured as the chords between its
+         * places at 0, 1/8, …, 7/8 of the way. A [rootNode] without children takes no time.
+         */
+        public fun reach(
+            to: Vector2,
+            rootNode: SKNode,
+            velocity: Float,
+        ): SKAction =
+            SKAction(
+                reachDurationSeconds(to, rootNode, velocity).seconds,
+                SKActionKind.Reach(to, null, rootNode),
+            )
+
+        /**
+         * As `reach(to, rootNode, duration)`, toward [to]'s position when the action starts —
+         * Apple's `reach(to:rootNode:duration:)` with a node.
+         */
+        public fun reach(
+            to: SKNode,
+            rootNode: SKNode,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.Reach(null, to, rootNode))
+
+        /**
+         * As `reach(to, rootNode, velocity)`, toward [to]'s position — Apple's
+         * `reach(to:rootNode:velocity:)` with a node. The duration is worked out from where
+         * [to] is when the action is made.
+         */
+        public fun reach(
+            to: SKNode,
+            rootNode: SKNode,
+            velocity: Float,
+        ): SKAction =
+            SKAction(
+                reachDurationSeconds(reachTargetPosition(to), rootNode, velocity).seconds,
+                SKActionKind.Reach(null, to, rootNode),
+            )
+
         /** Rotates by [delta] radians, relative to this node's current rotation, over [duration]. */
         public fun rotateBy(
             delta: Float,

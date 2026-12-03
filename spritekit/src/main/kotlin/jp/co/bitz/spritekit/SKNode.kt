@@ -349,6 +349,7 @@ public open class SKNode {
         target.userData = userData?.toMutableMap()
         target.physicsBody = physicsBody?.copyBody()
         target.constraints = constraints?.toList()
+        target.reachConstraints = reachConstraints
         runningActions.mapTo(
             target.runningActions,
         ) { SKRunningAction(it.key, SKActionState(it.state.action), it.completion) }
@@ -398,6 +399,12 @@ public open class SKNode {
      * simulation. `null` by default.
      */
     public var constraints: List<SKConstraint>? = null
+
+    /**
+     * Limits on the rotation [SKAction.reach] may give this node as a joint — Apple's
+     * `reachConstraints`. `null` (the default) leaves it free.
+     */
+    public var reachConstraints: SKReachConstraints? = null
 
     /**
      * Applies this node's own [constraints] (in order), then recurses into its children — called
