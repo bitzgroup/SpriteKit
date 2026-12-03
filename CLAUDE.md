@@ -24,8 +24,8 @@ dispatch — `touchesBegan`/`touchesMoved`/`touchesEnded`/`touchesCancelled`, Ap
 queried via `location(node)`, hit-tested once on `touchesBegan` then tracked per pointer ID through
 `SKScene`), and Phase
 11 (transitions: `SKTransition` fade/crossFade/moveIn/push/reveal/doorway/flip,
-`SKView.presentScene(_:transition:)` — no offscreen-framebuffer support, so every effect reduces
-to `glViewport` offset/size, a whole-scene alpha multiplier, and (`doorway` only) a scissor clip),
+`SKView.presentScene(_:transition:)` — each effect composites offscreen images of the two
+scenes, placed by a projective transform for the perspective ones),
 Phase 12 (audio: `SKAudioNode` — one persistent `android.media.MediaPlayer` per node, addressed
 by Apple-style `fileNamed:` (a plain file name resolves against the host app's `assets/`,
 Android's main-bundle equivalent; absolute paths/URLs pass through), driven by

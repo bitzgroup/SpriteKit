@@ -1,8 +1,14 @@
 package jp.co.bitz.spritekit
 
+import android.graphics.Color
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -15,9 +21,7 @@ class SKTransitionLayersTest {
         assertTrue(abs(expected - actual) <= absoluteTolerance, "expected $expected, was $actual")
     }
 
-    // Component-wise, tolerance-based -- Vector2's exact (data class) equality is sensitive to
-    // signed zero (-0.0f != 0.0f), which arithmetic like `motion * t` legitimately produces at
-    // t=0/t=1 without anything being wrong.
+    // Component-wise, tolerance-based: Vector2's data-class equality tells -0f from 0f.
     private fun assertEquals(
         expected: Vector2,
         actual: Vector2,
@@ -27,227 +31,206 @@ class SKTransitionLayersTest {
         assertEquals(expected.y, actual.y, absoluteTolerance)
     }
 
+    private fun ease(t: Float) = t * t * (3f - 2f * t)
+
+    private fun SKTransitionLayer.place(
+        x: Float,
+        y: Float,
+    ) = transform.apply(Vector2(x, y))
+
     @Test
-    fun `directionVector points one full viewport's worth in each direction`() {
-        assertEquals(Vector2(200f, 0f), directionVector(SKTransitionDirection.Right, 200, 100))
-        assertEquals(Vector2(-200f, 0f), directionVector(SKTransitionDirection.Left, 200, 100))
-        assertEquals(Vector2(0f, 100f), directionVector(SKTransitionDirection.Up, 200, 100))
-        assertEquals(Vector2(0f, -100f), directionVector(SKTransitionDirection.Down, 200, 100))
+    fun `transitions ease in and out`() {
+        assertEquals(0f, transitionEasing(0f))
+        assertEquals(0.5f, transitionEasing(0.5f))
+        assertEquals(0.216f, transitionEasing(0.3f))
+        assertEquals(1f, transitionEasing(1f))
     }
 
     @Test
-    fun `fade starts fully on the outgoing scene and ends fully on the incoming one`() {
-        val transition = SKTransition.fade(1.seconds)
-
-        val start = transitionLayers(transition, 0f, 200, 100).single()
-        assertEquals(false, start.useToScene) // outgoing
-        assertEquals(1f, start.alpha)
-
-        val end = transitionLayers(transition, 1f, 200, 100).single()
-        assertEquals(true, end.useToScene)
-        assertEquals(1f, end.alpha)
+    fun `a projective transform divides by its w, which it passes on as the clip w`() {
+        val transform = SKProjectiveTransform(xx = 2f, x0 = 1f, yy = 3f, wx = 1f, w0 = 2f)
+        assertEquals(Vector2(5f / 4f, 6f / 4f), transform.apply(Vector2(2f, 2f)))
+        val m = transform.toClipSpace()
+        // Column-major: clip = m · (x, y, 0, 1).
+        val x = 2f
+        val y = 2f
+        val clip = FloatArray(4) { row -> m[row] * x + m[4 + row] * y + m[12 + row] }
+        assertEquals(5f, clip[0])
+        assertEquals(6f, clip[1])
+        assertEquals(4f, clip[3])
     }
 
     @Test
-    fun `fade crosses from the outgoing to the incoming scene exactly at the midpoint`() {
-        val transition = SKTransition.fade(1.seconds)
-
-        val justBefore = transitionLayers(transition, 0.49f, 200, 100).single()
-        assertEquals(false, justBefore.useToScene)
-
-        val justAfter = transitionLayers(transition, 0.51f, 200, 100).single()
-        assertEquals(true, justAfter.useToScene)
+    fun `directionVector points one view across in normalized coordinates`() {
+        assertEquals(Vector2(2f, 0f), directionVector(SKTransitionDirection.Right))
+        assertEquals(Vector2(-2f, 0f), directionVector(SKTransitionDirection.Left))
+        assertEquals(Vector2(0f, 2f), directionVector(SKTransitionDirection.Up))
+        assertEquals(Vector2(0f, -2f), directionVector(SKTransitionDirection.Down))
     }
 
     @Test
-    fun `crossFade draws the outgoing scene opaque, then the incoming scene fading in on top`() {
-        val transition = SKTransition.crossFade(1.seconds)
-
-        val layers = transitionLayers(transition, 0.25f, 200, 100)
-
-        assertEquals(2, layers.size)
-        assertEquals(false, layers[0].useToScene)
-        assertEquals(1f, layers[0].alpha)
-        assertTrue(layers[0].clearFirst)
-        assertEquals(true, layers[1].useToScene)
-        assertEquals(0.25f, layers[1].alpha)
-        assertTrue(!layers[1].clearFirst)
+    fun `fade eases the outgoing scene out to its color and the incoming one in from it`() {
+        val transition = SKTransition.fade(1.seconds, color = Color.WHITE)
+        val early = transitionFrame(transition, 0.25f)
+        assertEquals(Color.WHITE, early.clearColor)
+        assertFalse(early.layers.single().useToScene)
+        assertEquals(1f - 2f * ease(0.25f), early.layers.single().alpha)
+        val late = transitionFrame(transition, 0.75f).layers.single()
+        assertTrue(late.useToScene)
+        assertEquals(2f * ease(0.75f) - 1f, late.alpha)
+        assertTrue(transitionFrame(transition, 0.51f).layers.single().useToScene)
+        assertEquals(Color.BLACK, transitionFrame(SKTransition.fade(1.seconds), 0.5f).clearColor)
     }
 
     @Test
-    fun `moveIn keeps the outgoing scene stationary while the incoming scene slides fully into place`() {
+    fun `crossFade fades the outgoing scene out over black as the incoming one fades in over it`() {
+        val frame = transitionFrame(SKTransition.crossFade(1.seconds), 0.3f)
+        assertEquals(Color.BLACK, frame.clearColor)
+        val (outgoing, incoming) = frame.layers
+        assertFalse(outgoing.useToScene)
+        assertEquals(1f - 0.216f, outgoing.alpha)
+        assertTrue(incoming.useToScene)
+        assertEquals(0.216f, incoming.alpha)
+    }
+
+    @Test
+    fun `moveIn brings the incoming scene in from the direction's side over the still outgoing one`() {
         val transition = SKTransition.moveIn(SKTransitionDirection.Right, 1.seconds)
-
-        val start = transitionLayers(transition, 0f, 200, 100)
-        assertEquals(Vector2.Zero, start[0].viewportOffset) // outgoing, stationary
-        assertEquals(Vector2(-200f, 0f), start[1].viewportOffset) // incoming, off-screen
-
-        val end = transitionLayers(transition, 1f, 200, 100)
-        assertEquals(Vector2.Zero, end[1].viewportOffset) // incoming, arrived
+        val (outgoing, incoming) = transitionFrame(transition, 0.3f).layers
+        assertEquals(Vector2(-1f, -1f), outgoing.place(-1f, -1f))
+        // From the right, moving left.
+        assertEquals(Vector2(-1f + 2f * (1f - 0.216f), 0f), incoming.place(-1f, 0f))
+        assertEquals(Vector2(-1f, 0f), transitionFrame(transition, 1f).layers[1].place(-1f, 0f))
     }
 
     @Test
-    fun `push moves both scenes together, exactly one screen apart at all times`() {
-        val transition = SKTransition.push(SKTransitionDirection.Left, 1.seconds)
-
-        for (t in listOf(0f, 0.3f, 0.7f, 1f)) {
-            val layers = transitionLayers(transition, t, 200, 100)
-            val outgoing = layers[0].viewportOffset
-            val incoming = layers[1].viewportOffset
-            assertEquals(200f, abs(outgoing.x - incoming.x))
-        }
-        // At t=1 the outgoing scene has fully exited and the incoming scene has fully arrived.
-        val end = transitionLayers(transition, 1f, 200, 100)
-        assertEquals(Vector2(-200f, 0f), end[0].viewportOffset)
-        assertEquals(Vector2.Zero, end[1].viewportOffset)
+    fun `push moves both scenes towards the direction, a view apart`() {
+        val transition = SKTransition.push(SKTransitionDirection.Up, 1.seconds)
+        val (outgoing, incoming) = transitionFrame(transition, 0.3f).layers
+        assertEquals(Vector2(0f, 2f * 0.216f), outgoing.place(0f, 0f))
+        assertEquals(Vector2(0f, 2f * 0.216f - 2f), incoming.place(0f, 0f))
     }
 
     @Test
-    fun `reveal keeps the incoming scene stationary underneath while the outgoing scene slides away`() {
-        val transition = SKTransition.reveal(SKTransitionDirection.Down, 1.seconds)
-
-        val layers = transitionLayers(transition, 0.5f, 200, 100)
-
-        assertEquals(true, layers[0].useToScene)
-        assertEquals(Vector2.Zero, layers[0].viewportOffset)
-        assertEquals(false, layers[1].useToScene)
-        assertEquals(Vector2(0f, -50f), layers[1].viewportOffset) // half travelled, downward
+    fun `reveal moves the outgoing scene away over the still incoming one`() {
+        val (incoming, outgoing) =
+            transitionFrame(
+                SKTransition.reveal(SKTransitionDirection.Left, 1.seconds),
+                0.3f,
+            ).layers
+        assertTrue(incoming.useToScene)
+        assertEquals(Vector2(0f, 0f), incoming.place(0f, 0f))
+        assertFalse(outgoing.useToScene)
+        assertEquals(Vector2(-2f * 0.216f, 0f), outgoing.place(0f, 0f))
     }
 
     @Test
-    fun `doorway splits the outgoing scene into two panels sliding apart from the incoming scene beneath`() {
-        val transition = SKTransition.doorway(1.seconds)
-
-        val layers = transitionLayers(transition, 0.5f, 200, 100)
-
-        assertEquals(3, layers.size)
-        assertEquals(true, layers[0].useToScene) // incoming, base layer
-        val left = layers[1]
-        val right = layers[2]
+    fun `doorsOpenHorizontal slides the outgoing scene's halves out to the sides`() {
+        val frame = transitionFrame(SKTransition.doorsOpenHorizontal(1.seconds), 0.3f)
+        val (incoming, left, right) = frame.layers
+        assertTrue(incoming.useToScene)
         assertEquals(SKTransitionSplit.Left, left.split)
+        assertEquals(Vector2(-0.216f, 0f), left.place(0f, 0f))
         assertEquals(SKTransitionSplit.Right, right.split)
-        assertTrue(left.viewportOffset.x < 0f) // slides left
-        assertTrue(right.viewportOffset.x > 0f) // slides right
-    }
-
-    @Test
-    fun `doorway panels are fully back in place at progress 0`() {
-        val transition = SKTransition.doorway(1.seconds)
-
-        val layers = transitionLayers(transition, 0f, 200, 100)
-
-        assertEquals(Vector2.Zero, layers[1].viewportOffset)
-        assertEquals(Vector2.Zero, layers[2].viewportOffset)
-    }
-
-    @Test
-    fun `doorsOpenHorizontal panels ease out to half the view each, over a stationary incoming scene`() {
-        val transition = SKTransition.doorsOpenHorizontal(1.seconds)
-
-        // Apple's recorded easing, 3t² - 2t³: 0.216 at t = 0.3.
-        val layers = transitionLayers(transition, 0.3f, 200, 100)
-
-        assertEquals(3, layers.size)
-        assertEquals(true, layers[0].useToScene)
-        assertEquals(Vector2.Zero, layers[0].viewportOffset)
-        assertEquals(false, layers[1].useToScene)
-        assertEquals(SKTransitionSplit.Left, layers[1].split)
-        assertEquals(Vector2(-100f * 0.216f, 0f), layers[1].viewportOffset)
-        assertEquals(SKTransitionSplit.Right, layers[2].split)
-        assertEquals(Vector2(100f * 0.216f, 0f), layers[2].viewportOffset)
-        assertEquals(Vector2(-50f, 0f), transitionLayers(transition, 0.5f, 200, 100)[1].viewportOffset)
-        assertEquals(Vector2(100f, 0f), transitionLayers(transition, 1f, 200, 100)[2].viewportOffset)
+        assertEquals(Vector2(0.216f, 0f), right.place(0f, 0f))
     }
 
     @Test
     fun `doorsOpenVertical splits across the middle and opens up and down`() {
-        val layers = transitionLayers(SKTransition.doorsOpenVertical(1.seconds), 0.5f, 200, 100)
-
-        assertEquals(SKTransitionSplit.Bottom, layers[1].split)
-        assertEquals(Vector2(0f, -25f), layers[1].viewportOffset)
-        assertEquals(SKTransitionSplit.Top, layers[2].split)
-        assertEquals(Vector2(0f, 25f), layers[2].viewportOffset)
+        val (_, bottom, top) = transitionFrame(SKTransition.doorsOpenVertical(1.seconds), 0.5f).layers
+        assertEquals(SKTransitionSplit.Bottom, bottom.split)
+        assertEquals(Vector2(0f, -0.5f), bottom.place(0f, 0f))
+        assertEquals(SKTransitionSplit.Top, top.split)
+        assertEquals(Vector2(0f, 0.5f), top.place(0f, 0f))
     }
 
     @Test
     fun `closing doors slide the incoming scene's halves in over the outgoing scene`() {
-        val horizontal = transitionLayers(SKTransition.doorsCloseHorizontal(1.seconds), 0.3f, 200, 100)
-
-        assertEquals(false, horizontal[0].useToScene)
-        assertTrue(horizontal.drop(1).all { it.useToScene && !it.clearFirst })
-        assertEquals(Vector2(-100f * 0.784f, 0f), horizontal[1].viewportOffset)
-        assertEquals(Vector2(100f * 0.784f, 0f), horizontal[2].viewportOffset)
-
-        val vertical = transitionLayers(SKTransition.doorsCloseVertical(1.seconds), 1f, 200, 100)
-        assertEquals(Vector2.Zero, vertical[1].viewportOffset)
-        assertEquals(Vector2.Zero, vertical[2].viewportOffset)
+        val (outgoing, left, right) = transitionFrame(SKTransition.doorsCloseHorizontal(1.seconds), 0.3f).layers
+        assertFalse(outgoing.useToScene)
+        assertTrue(left.useToScene && right.useToScene)
+        assertEquals(Vector2(-0.784f, 0f), left.place(0f, 0f))
+        assertEquals(Vector2(0.784f, 0f), right.place(0f, 0f))
+        val closed = transitionFrame(SKTransition.doorsCloseVertical(1.seconds), 1f).layers
+        assertEquals(Vector2(0f, 0f), closed[1].place(0f, 0f))
     }
 
     @Test
     fun `doorway brings the incoming scene forward from 0_42 of its size over black`() {
         val transition = SKTransition.doorway(1.seconds)
-
-        val start = transitionLayers(transition, 0f, 200, 100)[0]
-        assertEquals(true, start.useToScene)
-        assertEquals(android.graphics.Color.BLACK, start.clearColor)
-        assertEquals(Vector2(84f, 42f), start.viewportSize!!, absoluteTolerance = 1e-3f)
-        assertEquals(Vector2(58f, 29f), start.viewportOffset, absoluteTolerance = 1e-3f)
-
-        // Recorded on tvOS: about 0.59 of the full size halfway through.
-        val middle = transitionLayers(transition, 0.5f, 200, 100)[0]
-        assertEquals(0.592f, middle.viewportSize!!.x / 200f, absoluteTolerance = 0.01f)
-
-        val end = transitionLayers(transition, 1f, 200, 100)[0]
-        assertEquals(Vector2(200f, 100f), end.viewportSize!!)
+        assertEquals(Color.BLACK, transitionFrame(transition, 0f).clearColor)
+        assertEquals(Vector2(0.42f, 0.42f), transitionFrame(transition, 0f).layers[0].place(1f, 1f))
+        val middle = 1f / (1f + (1f / 0.42f - 1f) * 0.5f)
+        assertEquals(Vector2(middle, middle), transitionFrame(transition, 0.5f).layers[0].place(1f, 1f))
+        assertEquals(Vector2(1f, 1f), transitionFrame(transition, 1f).layers[0].place(1f, 1f))
     }
 
     @Test
-    fun `flipHorizontal squashes the outgoing scene to nothing, then grows the incoming scene back out`() {
+    fun `doorway swings the outgoing scene's halves away about the outer edges in perspective`() {
+        val t = 0.5f
+        val (_, left, right) = transitionFrame(SKTransition.doorway(1.seconds), t).layers
+        val angle = 0.75f * PI.toFloat() * t
+        // The hinges stay put; the inner edges, half the view from them, turn away and shrink.
+        assertEquals(Vector2(-1f, 1f), left.place(-1f, 1f))
+        val inner = 4f / (4f + sin(angle))
+        assertEquals(Vector2((cos(angle) - 1f) * inner, inner), left.place(0f, 1f))
+        assertEquals(Vector2(1f, -1f), right.place(1f, -1f))
+        assertEquals(Vector2((1f - cos(angle)) * inner, -inner), right.place(0f, -1f))
+        val brightness = min(1f, 0.67f + 0.59f * cos(angle))
+        assertEquals(brightness, left.brightness)
+        assertEquals(brightness, right.brightness)
+        assertEquals(1f, transitionFrame(SKTransition.doorway(1.seconds), 0.2f).layers[1].brightness)
+    }
+
+    @Test
+    fun `flipHorizontal turns the outgoing scene over about the middle line, the incoming one on its back`() {
         val transition = SKTransition.flipHorizontal(1.seconds)
+        val t = 0.3f
+        val angle = PI.toFloat() * ease(t)
+        val layer = transitionFrame(transition, t).layers.single()
+        assertFalse(layer.useToScene)
+        // The bottom edge turns away, moved back by 0.8 sin, seen from 3 in front.
+        val far = 3f / (3f + sin(angle) + 0.8f * sin(angle))
+        assertEquals(Vector2(far, -cos(angle) * far), layer.place(1f, -1f))
+        val near = 3f / (3f - sin(angle) + 0.8f * sin(angle))
+        assertEquals(Vector2(near, cos(angle) * near), layer.place(1f, 1f))
 
-        val start = transitionLayers(transition, 0f, 200, 100).single()
-        assertEquals(false, start.useToScene)
-        assertEquals(200f, start.viewportSize!!.x)
-
-        val midpoint = transitionLayers(transition, 0.5f, 200, 100).single()
-        assertEquals(0f, midpoint.viewportSize!!.x)
-
-        val end = transitionLayers(transition, 1f, 200, 100).single()
-        assertEquals(true, end.useToScene)
-        assertEquals(200f, end.viewportSize!!.x)
+        val back = transitionFrame(transition, 0.7f).layers.single()
+        assertTrue(back.useToScene)
+        // The incoming scene's top edge is the far one now.
+        assertTrue(back.place(1f, 1f).x < back.place(1f, -1f).x)
+        assertEquals(Vector2(1f, 1f), transitionFrame(transition, 1f).layers.single().place(1f, 1f))
     }
 
     @Test
-    fun `flipHorizontal keeps the squashed scene vertically centered and full-height`() {
-        val transition = SKTransition.flipHorizontal(1.seconds)
-
-        val layer = transitionLayers(transition, 0.25f, 200, 100).single()
-
-        assertEquals(100f, layer.viewportSize!!.y) // full height, unaffected
-        assertEquals(0f, layer.viewportOffset.y) // no vertical offset needed
-        assertTrue(layer.viewportOffset.x > 0f) // horizontally re-centered as it narrows
-    }
-
-    @Test
-    fun `flipVertical squashes vertically instead of horizontally`() {
-        val transition = SKTransition.flipVertical(1.seconds)
-
-        val layer = transitionLayers(transition, 0.25f, 200, 100).single()
-
-        assertEquals(200f, layer.viewportSize!!.x) // full width, unaffected
-        assertTrue(layer.viewportSize!!.y < 100f)
+    fun `flipVertical turns about the vertical middle line, the right edge going away first`() {
+        val layer = transitionFrame(SKTransition.flipVertical(1.seconds), 0.3f).layers.single()
+        val right = layer.place(1f, 1f)
+        val left = layer.place(-1f, 1f)
+        assertTrue(right.y < left.y)
+        assertTrue(right.x < -left.x)
     }
 
     @Test
     fun `progress is clamped to 0 to 1`() {
-        val transition = SKTransition.fade(1.seconds)
+        val transition = SKTransition.crossFade(1.seconds)
+        assertEquals(1f, transitionFrame(transition, -1f).layers[0].alpha)
+        assertEquals(1f, transitionFrame(transition, 2f).layers[1].alpha)
+    }
 
-        val beforeStart = transitionLayers(transition, -1f, 200, 100).single()
-        val afterEnd = transitionLayers(transition, 2f, 200, 100).single()
-
-        assertEquals(false, beforeStart.useToScene)
-        assertEquals(1f, beforeStart.alpha)
-        assertEquals(true, afterEnd.useToScene)
-        assertEquals(1f, afterEnd.alpha)
+    @Test
+    fun `a layer's quad covers its part of the view, showing that part of its image`() {
+        val command =
+            transitionLayerCommand(SKTransitionLayer(useToScene = false, split = SKTransitionSplit.Right, alpha = 0.5f))
+        assertEquals(6, command.vertices.size)
+        val bottomRight = command.vertices[1]
+        assertEquals(Vector2(1f, -1f), bottomRight.position)
+        assertEquals(1f, bottomRight.u)
+        assertEquals(1f, bottomRight.v)
+        val topLeft = command.vertices[5]
+        assertEquals(Vector2(0f, 1f), topLeft.position)
+        assertEquals(0.5f, topLeft.u)
+        assertEquals(0f, topLeft.v)
+        assertEquals(SKVertexColor(1f, 1f, 1f, 0.5f), command.color)
     }
 }

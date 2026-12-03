@@ -203,3 +203,8 @@ design decisions are:
   transform from the group's corners, then draws that framebuffer's texture as the command's. Each
   level of nested groups has mask framebuffers of its own, so crop nodes inside a group leave the
   enclosing target's masks intact.
+- A transition frame (`SKTransitionLayers.kt`'s pure `transitionFrame`) draws each scene it shows
+  into a view-sized offscreen framebuffer, then draws those images as quads, whole or by half, in
+  the view's normalized coordinates through a projective 3×3 transform. The transform's `W` row
+  becomes GL's clip `w`, so a perspective turn (the flips, `doorway`'s doors) needs no 3D pipeline
+  and textures still follow the perspective.

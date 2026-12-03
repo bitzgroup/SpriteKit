@@ -886,34 +886,37 @@ categories recur throughout and are called out once here rather than per item:
 
 ## Transitions (`SKTransition`)
 
-- **Transitions don't use offscreen framebuffers** — they never draw a scene to a texture, so
-  every transition effect is built purely from `glViewport` offset/size, a whole-scene alpha
-  multiplier, and (for the door effects) a rectangular clip to one half of a scene, rather than
-  true compositing. A layer drawn opaquely over another still covers its area with its scene's
-  background color, so a door or sliding scene hides what's beneath it as Apple's does; the
-  fading layers of `fade`/`crossFade` draw only their nodes.
-- **`doorsOpenHorizontal`/`doorsOpenVertical`/`doorsCloseHorizontal`/`doorsCloseVertical` match
-  Apple's** (recorded on iOS/tvOS simulators by the sample app's `SKTransitionParityUITests`): each
-  door is one half of its scene, moved without scaling by half the view, timed by `3t² − 2t³`
-  (`easeInEaseOut`). Opening doors split the outgoing scene over the stationary incoming one;
-  closing doors slide the incoming scene's halves in over the stationary outgoing one.
-- **`doorway` is a 2D approximation of Apple's 3D effect.** As on Apple, the outgoing scene's
-  halves slide apart while the incoming scene comes forward over black from about 0.42 of its
-  size (`1 / (1 + distance)`, with the distance eased like the doors — a fit within 0.03 of the
-  sizes recorded on iOS/tvOS simulators). Apple's doors also swing away in perspective, shrinking
-  and darkening until they're gone a little before the end; here they keep their size and color
-  and slide off exactly at the end.
-- **`flipHorizontal`/`flipVertical` approximate Apple's true 3D flip as a 2D squash-then-grow**
-  (the outgoing scene narrows to nothing, then the incoming scene grows back out) — this renderer
-  has no 3D perspective transform to do an actual flip with.
+- **Every transition matches Apple's** (recorded on iOS/tvOS simulators by the sample app's
+  `SKTransitionParityUITests`, reading screenshots part-way through). Each scene is drawn, as the
+  view shows it, into an image of its own, and the frame composites those images, so a fading
+  scene fades as one picture. All but `doorway`'s doors are timed by `3t² − 2t³`
+  (`easeInEaseOut`):
+  - `crossFade` fades the outgoing scene out over black as the incoming scene fades in over it.
+    `fade` fades the outgoing scene out to the transition's color by halfway, then the incoming
+    scene in from it.
+  - `moveIn` brings the incoming scene in from the side `direction` names (`.right` comes in from
+    the right edge, moving left) over the still outgoing scene; `push` moves both scenes towards
+    `direction`, a view apart; `reveal` moves the outgoing scene away towards `direction` over the
+    still incoming one.
+  - The `doorsOpen`/`doorsClose` effects split a scene into halves moved without scaling by half
+    the view: opening doors split the outgoing scene over the incoming one, closing doors slide the
+    incoming scene's halves in over the outgoing one.
+  - `doorway` brings the incoming scene forward over black from about 0.42 of its size (`1 / (1 +
+    distance)`, the distance eased), while the outgoing scene's halves swing away about the view's
+    outer edges by `0.75π · t` (linear), in perspective, darkening to `min(1, 0.67 + 0.59 cos
+    angle)` of their colors.
+  - The flips turn the outgoing scene over by `π` times the eased progress about the view's middle
+    line, moving it back by `0.8 sin angle` as it turns, in perspective, with the incoming scene on
+    its back.
+  The perspective is in the view's normalized coordinates (`-1…1` across, whatever its aspect),
+  seen from 3 in front for the flips and 4 for `doorway`'s doors: fits to the recorded frames, the
+  edges within 0.03 of Apple's, not Apple's exact formulas.
+- **Pausing the view holds a transition where it is** until the view is un-paused, as on Apple.
 - **`pausesIncomingScene` and `pausesOutgoingScene` default to `true` and behave as Apple's**
   (recorded on iOS/tvOS simulators): a scene they pause reads `isPaused == true` and gets no
   `update`/actions/physics until the transition ends, when both scenes are un-paused; a scene they
   don't pause keeps running, the outgoing one until the transition ends. One difference: Apple runs
   the incoming scene's `update` once before pausing it, and this port doesn't.
-- **Progress is linear for every effect but the doors and `doorway`** — `fade`, `crossFade`,
-  `moveIn`, `push`, `reveal` and the flips haven't been recorded against Apple's timing yet.
-
 ## Audio (`SKAudioNode`, audio `SKAction`s)
 
 - **The host app's `assets/` folder stands in for Apple's main bundle.** `SKAudioNode(fileNamed:)`
