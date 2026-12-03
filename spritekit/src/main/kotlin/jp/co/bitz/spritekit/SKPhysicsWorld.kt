@@ -51,6 +51,28 @@ public class SKPhysicsWorld {
         }
     }
 
+    /**
+     * How long, in seconds, this world has simulated with bodies in it -- what a
+     * [SKFieldNode.customField]'s evaluator is given, and how far noise fields have moved.
+     */
+    internal var simulatedTime: Double = 0.0
+
+    /**
+     * The sum of the forces, in newtons, every enabled field in the scene would put on a body of
+     * 1 kg with a charge of 1 at rest at [at], a point in scene coordinates — Apple's
+     * `sampleFields(at:)`. Fields driven by velocity (drag, velocity, magnetic, turbulence) add
+     * nothing; a field with a `categoryBitMask` of `0` doesn't count. Apple's measures from the
+     * scene's origin until the world first steps with a body in it; this one always measures from
+     * where each field is. Returns a 2D vector, where Apple's has a third, always-zero component.
+     */
+    public fun sampleFields(at: Vector2): Vector2 {
+        val scene = scene ?: return Vector2.Zero
+        val subject = SKFieldSubject(at, Vector2.Zero)
+        return enabledFieldNodes(scene)
+            .filter { it.field.categoryBitMask != 0 }
+            .fold(Vector2.Zero) { sum, placement -> sum + fieldForce(placement, subject, simulatedTime) }
+    }
+
     /** The scene that owns this world, set by [SKScene]. */
     internal var scene: SKScene? = null
 

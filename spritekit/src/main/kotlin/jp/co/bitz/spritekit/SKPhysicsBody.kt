@@ -62,9 +62,9 @@ public class SKPhysicsBody internal constructor(
     public var restitution: Float = 0.2f
 
     /**
-     * This body's electrical charge — Apple's `charge`, `0` by default. Stored, and animated by
-     * [SKAction.changeChargeTo]/[SKAction.changeChargeBy], but it has no effect yet: this port has
-     * no electric or magnetic fields to act on it.
+     * This body's electrical charge — Apple's `charge`, `0` by default — which
+     * [SKFieldNode.electricField] acts on, and which switches [SKFieldNode.magneticField] on.
+     * Animated by [SKAction.changeChargeTo]/[SKAction.changeChargeBy].
      */
     public var charge: Float = 0f
 

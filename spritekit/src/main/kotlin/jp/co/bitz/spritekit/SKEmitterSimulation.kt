@@ -95,15 +95,16 @@ private fun ageParticles(
  */
 private fun fieldAccelerationSum(
     emitter: SKEmitterNode,
-    fields: List<Pair<SKFieldNode, Vector2>>,
+    fields: List<SKFieldPlacement>,
     particle: SKParticle,
     scene: SKScene,
 ): Vector2 {
     if (fields.isEmpty() || emitter.fieldBitMask == 0) return Vector2.Zero
     val worldPosition = particle.space.convertTo(particle.position, scene)
     var sum = Vector2.Zero
-    for ((field, fieldWorldPosition) in fields) {
-        sum += fieldContribution(field, fieldWorldPosition, emitter.fieldBitMask, worldPosition, particle)
+    val time = scene.physicsWorld.simulatedTime
+    for (placement in fields) {
+        sum += fieldContribution(placement, emitter.fieldBitMask, worldPosition, particle, time)
     }
     return sum
 }
@@ -115,18 +116,19 @@ private fun fieldAccelerationSum(
  */
 @Suppress("ReturnCount")
 private fun fieldContribution(
-    field: SKFieldNode,
-    fieldWorldPosition: Vector2,
+    placement: SKFieldPlacement,
     fieldBitMask: Int,
     worldPosition: Vector2,
     particle: SKParticle,
+    time: Double,
 ): Vector2 {
+    val field = placement.field
     if (!fieldAffects(field, fieldBitMask)) return Vector2.Zero
     if (field.kind == SKFieldKind.Velocity) {
         particle.velocity = fieldOverrideVelocity(field)
         return Vector2.Zero
     }
-    return fieldAcceleration(field, fieldWorldPosition, worldPosition, particle.velocity)
+    return particleFieldAcceleration(placement, worldPosition, particle.velocity, time)
 }
 
 private fun emitParticles(

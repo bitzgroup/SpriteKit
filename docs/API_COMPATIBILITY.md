@@ -688,13 +688,45 @@ categories recur throughout and are called out once here rather than per item:
 - **`SKPhysicsJoint.reactionForce`/`reactionTorque`** (read-only, post-simulation) aren't
   implemented.
 - **`SKFieldNode` is one concrete class configured by factory functions**
-  (`radialGravityField`/`linearGravityField`/`dragField`/`velocityField`), matching Apple's own
-  shape here — unlike `SKPhysicsJoint`, which really is a family of separate subclasses. Only this
-  subset of Apple's field kinds is implemented; noise, turbulence, electric, magnetic, spring,
-  vortex, and checkerboard-texture-based velocity fields aren't — see `docs/ROADMAP.md`'s
-  "Explicitly Out of Scope".
-- **`SKPhysicsBody.charge` is stored but has no effect** (since 0.5.0): the physics actions
-  animate it, but there are no electric or magnetic fields for it to act on.
+  (`radialGravityField`, `linearGravityField`, `dragField`, `velocityField`, `springField`,
+  `electricField`, `magneticField`, `vortexField`, `noiseField`, `turbulenceField`,
+  `customField`), matching Apple's own shape here — unlike `SKPhysicsJoint`, which really is a
+  family of separate subclasses. The texture-driven velocity field (`velocityField(with:)`) isn't
+  implemented. A custom field's evaluator is the `SKFieldForceEvaluator` function type, taking and
+  returning 2D vectors where Apple's use `vector_float3`.
+- **The field kinds beyond gravity, drag and velocity act as Apple's do** (since 0.5.0, recorded on
+  iOS/tvOS simulators). Every field works in meters (150 points): its force is in newtons, a body
+  accelerates by it divided by its mass, and `d` below is the distance from the field node in
+  meters, never less than `minimumRadius`, raised to `falloff` where it divides.
+  - `springField` pulls with `strength × d` newtons; its default `falloff` is −1.
+  - `electricField` pushes a charge away with `strength × charge / d` newtons (default `falloff` 1).
+  - `magneticField` pushes with `velocity × B` newtons, `B` being `strength / d` out of the screen
+    (default `falloff` 1). As on Apple, the body's charge only switches it on: any nonzero charge,
+    of either sign, feels the same force.
+  - `vortexField` pushes counterclockwise at right angles to the line from the field with
+    `strength / mass` newtons — so a body accelerates by `strength / mass²` — whatever its velocity,
+    and not at all while `|strength × mass|` is below 2⁻¹⁵, as Apple's does.
+  - `noiseField` is a force and `turbulenceField` an acceleration, whatever the mass, growing with
+    the square of the speed (nothing on a body at rest), as Apple's are. **Their noise is this
+    port's own**, a smooth gradient noise of about `-1..1` per component, finer for a lower
+    `smoothness` and moving through time at `animationSpeed`, so the pushes at a given point differ
+    from Apple's. `smoothness` and `animationSpeed` are stored as given, not clamped, as on Apple.
+  - `customField`'s evaluator is given the body's position from the field node and its velocity in
+    meters, both turned by the field node's rotation (not undone: a field turned a quarter turn
+    counterclockwise sees a body to its right as above it) with its scale left out, and the body's
+    mass and charge. Its last argument, which Apple documents as the time step, is how long the
+    world has simulated with bodies in it, as Apple's is. The force it returns is in newtons along
+    the scene's axes.
+  - A `linearGravityField`'s vector turns with the field node's rotation in the scene, its parents'
+    included (since 0.5.0; before that it was used unturned).
+  - `SKEmitterNode` particles feel each of these kinds as a body of 1 kg with a charge of 1 would;
+    that hasn't been recorded on Apple.
+- **`SKPhysicsWorld.sampleFields(at:)`** sums the forces, in newtons, of every enabled field with a
+  nonzero `categoryBitMask` on a body of 1 kg with a charge of 1 at rest at a point in the scene, as
+  Apple's does, so drag, velocity, magnetic and turbulence fields add nothing. It returns a 2D
+  vector. Apple's measures every field from the scene's origin until the world has first stepped
+  with a body in it (its fields only take their places then); this one always measures from where
+  each field is.
 - **`SKFieldNode.region` isn't implemented** — every field is always unbounded, as if `region`
   were `null`, since this port has no `SKRegion` implementation (the same gap
   `SKConstraint` has). **`isExclusive`** is stored but not enforced — every enabled, bitmask
@@ -774,9 +806,9 @@ categories recur throughout and are called out once here rather than per item:
   keyframe's time, and equal times sample as the later keyframe. Apple's `for:` argument labels
   are `index` parameters (`for` is a Kotlin keyword), and `count()` stays a function.
 - **Particles respond to `SKFieldNode`s via `SKEmitterNode.fieldBitMask`**, reusing the physics
-  field-force formulas (refactored to operate on a world position/velocity pair rather than an
-  `SKPhysicsBody`, so both physics bodies and particles — which have no physics body — can share
-  the same code). Defaults to `0` (unaffected by any field), matching Apple.
+  field-force formulas, each particle counted as a body of 1 kg with a charge of 1 (except drag,
+  which slows particles by `strength × velocity`). Defaults to `0` (unaffected by any field),
+  matching Apple.
 - **Particle rendering reuses the existing `SKRenderCommandList.kt` pipeline** — each living
   particle contributes its own quad command (the same "flat triangle list, texture, blend mode,
   vertex color" shape `SKSpriteNode`/`SKLabelNode`/`SKShapeNode` already produce), so

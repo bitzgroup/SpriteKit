@@ -91,6 +91,7 @@ private fun step(
     reportContacts(world, observations)
 
     for (entry in bodies) integrateVelocity(entry.node, entry.body, dt)
+    world.simulatedTime += dt
 }
 
 internal data class SKPhysicsEntry(val node: SKNode, val body: SKPhysicsBody)
