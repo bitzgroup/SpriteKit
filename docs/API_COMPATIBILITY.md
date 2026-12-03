@@ -102,6 +102,11 @@ categories recur throughout and are called out once here rather than per item:
 - **`frame` and `calculateAccumulatedFrame()` apply a node's own position, scale and rotation
   even when it has no parent**, as Apple's do (since 0.5.0, verified on iOS/tvOS simulators).
   Before that, a parentless node's frame was in its own local space.
+- **`calculateAccumulatedFrame()` leaves out frames without an area**, as Apple's does (since
+  0.5.0, recorded on iOS/tvOS simulators by the sample app's `SKEffectNodeParityTests`): a plain
+  node's own position, and empty children's, aren't part of the box around its content; with no
+  area anywhere it's a zero-size rect at the node's position. Hidden descendants count. Before
+  that, a plain node's position was always part of its accumulated frame.
 - **`SKView.texture(node)` and `texture(node, crop)`** are Apple's `texture(from:)` and
   `texture(from:crop:)` (since 0.5.0, recorded on iOS/tvOS simulators): the node and its
   descendants are drawn into an offscreen framebuffer covering its accumulated frame (or `crop`,
@@ -466,14 +471,25 @@ categories recur throughout and are called out once here rather than per item:
 
 ## Camera, effects, crop, constraints (`SKCameraNode`, `SKEffectNode`, `SKCropNode`, `SKConstraint`)
 
-- **`SKScene`/`SKCropNode` don't extend `SKEffectNode`**, unlike Apple's inheritance chain
-  (`SKScene : SKEffectNode : SKNode`). With no Core Image filter pipeline behind it,
-  `SKEffectNode` here is a plain passthrough grouping node — there's nothing for `SKScene`/
-  `SKCropNode` to meaningfully inherit from it, so retrofitting that inheritance isn't worth the
-  churn unless a real filter/offscreen-rendering pipeline lands later.
-- **`SKEffectNode.filter`** (Core Image) isn't implemented — no Android equivalent.
-  `shouldEnableEffects`/`shouldRasterize`/`shouldCenterFilter` are stored for API parity but have
-  no observable effect without a filter.
+- **`SKEffectNode` draws its children as one image, as Apple's does** (since 0.5.0, recorded on
+  iOS/tvOS simulators by the sample app's `SKEffectNodeParityTests`; before that it was a plain
+  grouping node). With `shouldEnableEffects` set, the children are drawn into a transparent
+  offscreen image covering the node's accumulated frame — blending among themselves there, sorted
+  among themselves, and placed where the node is in the draw order — and that image is drawn with
+  the node's alpha, `blendMode` and `shader`, under any enclosing crop node's mask. So a
+  translucent effect node shows overlapping children as one layer. A node whose accumulated frame
+  has no area draws nothing, even with a shader. With `shouldEnableEffects` cleared it's a plain
+  node, its `blendMode` and `shader` unused. The image is drawn at the resolution the node is drawn
+  at, up to the largest texture GL allows.
+- **`SKScene` is an `SKEffectNode`**, as on Apple (since 0.5.0; before that it extended `SKNode`).
+  Its `shouldEnableEffects` defaults to `false`. With it set, the scene is drawn the same way across
+  its whole size, the image starting from its background color and drawn over that background, so
+  the scene's alpha, `blendMode` and `shader` apply to everything in it at once; without it, the
+  scene's alpha applies to each node on its own and never to the background.
+- **`SKEffectNode.filter`** (Core Image) isn't implemented — no Android equivalent — and so
+  `shouldCenterFilter`, which places a filter's input, is stored with no effect. **`shouldRasterize`
+  is stored with no effect too**: Apple draws a rasterized node again whenever its children change
+  (recorded on iOS/tvOS), and this library draws the image every frame.
 - **`SKCropNode` masks per pixel, as Apple's does** (since 0.5.0, recorded on iOS/tvOS
   simulators). Its children show in proportion to what `maskNode` covers: a sprite (or other
   textured node) covers wholly wherever its alpha reaches 0.05, a shape by its alpha. The mask is
@@ -870,7 +886,7 @@ categories recur throughout and are called out once here rather than per item:
 
 ## Transitions (`SKTransition`)
 
-- **No offscreen-framebuffer (FBO) support** — this renderer never draws a scene to a texture, so
+- **Transitions don't use offscreen framebuffers** — they never draw a scene to a texture, so
   every transition effect is built purely from `glViewport` offset/size, a whole-scene alpha
   multiplier, and (for the door effects) a rectangular clip to one half of a scene, rather than
   true compositing. A layer drawn opaquely over another still covers its area with its scene's
@@ -940,10 +956,11 @@ categories recur throughout and are called out once here rather than per item:
 
   To give a texture a shader samples by its own coordinates Apple's orientation, every texture is
   uploaded bottom row first; before 0.5.0, `v_TexCoord` grew down the image.
-- **Shaders can be set on `SKSpriteNode.shader`, `SKShapeNode.fillShader`/`strokeShader` and
-  `SKEmitterNode.shader`.** `SKScene.shader` isn't implemented: on Apple it applies to the whole
-  scene, background included, only with `shouldEnableEffects` set, which needs the effect-node
-  rendering this port doesn't have yet (see `SKEffectNode` above).
+- **Shaders can be set on `SKSpriteNode.shader`, `SKShapeNode.fillShader`/`strokeShader`,
+  `SKEmitterNode.shader` and `SKEffectNode.shader`** — an `SKScene`'s too. An effect node's shader
+  draws its children's image (see `SKEffectNode` above), only with `shouldEnableEffects` set, as on
+  Apple: `u_texture` is the image, `v_tex_coord` runs across the node's accumulated frame (a
+  scene's size), and `v_color_mix` is white at the node's alpha.
 - **`u_time` counts seconds from when the view's renderer started**, while it draws.
 - **The built-in symbols are macros for names starting with `sk_`** (`sk_Texture`, `sk_TexCoord`,
   `sk_Color`, `sk_Path`, `sk_Time`, `sk_AttributeN`), which a shader's source can't declare itself.
@@ -956,7 +973,7 @@ categories recur throughout and are called out once here rather than per item:
   matrix types aren't — no SIMD types in this library (see "General conventions" above).
 - **`SKAttribute` takes `SKAttributeType.Float` or `VectorFloat2`**, for the same reason, and the
   half-float types aren't ported. A node's values are set with `setValue(_, forAttribute)` on
-  `SKSpriteNode` and `SKShapeNode`, as on Apple. An attribute a node has no value for reads as `0`
+  `SKSpriteNode`, `SKShapeNode` and `SKEffectNode`, as on Apple. An attribute a node has no value for reads as `0`
   (Apple's reads whatever it last held). OpenGL ES 2.0 guarantees 8 vertex attributes, of which
   the renderer uses 4, so a shader can count on 4 `SKAttribute`s.
 - **A failed compile is silent** — there's no delegate/callback equivalent of Apple's own shader
