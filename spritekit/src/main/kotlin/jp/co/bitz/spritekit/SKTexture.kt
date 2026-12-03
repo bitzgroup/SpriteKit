@@ -1,6 +1,7 @@
 package jp.co.bitz.spritekit
 
 import android.graphics.Bitmap
+import java.nio.ByteBuffer
 
 /**
  * GPU-side state for a texture's underlying bitmap — one instance per distinct [Bitmap], shared
@@ -11,6 +12,17 @@ import android.graphics.Bitmap
 internal class SKTextureGpuState {
     var glTextureId: Int = 0
     var uploadedGeneration: Int = -1
+
+    /** Bumped each time the bitmap's pixels change after creation ([SKMutableTexture]). */
+    @Volatile var contentVersion: Int = 0
+    var uploadedContentVersion: Int = -1
+
+    /** The [contentVersion] the uploaded texture's mipmaps were generated from, or -1. */
+    var mipmappedContentVersion: Int = -1
+
+    /** The filters last set on the uploaded texture, or 0 for GL's defaults. */
+    var minFilter: Int = 0
+    var magFilter: Int = 0
 }
 
 /**
@@ -22,7 +34,7 @@ internal class SKTextureGpuState {
  * [SKResourceRegistry.generation] rather than the [SKReloadableResource] callback mechanism —
  * see `docs/ARCHITECTURE.md`.
  */
-public class SKTexture internal constructor(
+public open class SKTexture internal constructor(
     internal val bitmap: Bitmap,
     /** This texture's region within [bitmap], normalized `0..1` on each axis — the full bitmap by default. */
     public val textureRect: Rect = Rect(0f, 0f, 1f, 1f),
@@ -62,6 +74,25 @@ public class SKTexture internal constructor(
     public constructor(rect: Rect, texture: SKTexture) : this(texture.bitmap, rect, texture.gpuState)
 
     /**
+     * A texture of [size] pixels from [data] — Apple's `SKTexture(data:size:)`: four bytes per
+     * pixel, red, green, blue and alpha, premultiplied, the first row the bottom one. As on Apple,
+     * the bytes are used as they are, so a color brighter than its alpha allows adds that much.
+     */
+    public constructor(data: ByteArray, size: Vector2) : this(data, size, flipped = false)
+
+    /** As `SKTexture(data, size)`, but with the first row the top one when [flipped]. */
+    public constructor(data: ByteArray, size: Vector2, flipped: Boolean) :
+        this(bitmapFromPixelData(ByteBuffer.wrap(data), size.x.toInt(), size.y.toInt(), flipped))
+
+    /**
+     * As `SKTexture(data, size)` — Apple's `SKTexture(data:size:rowLength:alignment:)`. As on
+     * Apple (verified on iOS/tvOS simulators), [rowLength] and [alignment] change nothing: the
+     * rows are read as if tightly packed.
+     */
+    @Suppress("UnusedParameter", "UnusedPrivateProperty") // Apple ignores both; see the KDoc.
+    public constructor(data: ByteArray, size: Vector2, rowLength: Int, alignment: Int) : this(data, size)
+
+    /**
      * This texture's size — Apple's `size()`: its bitmap's pixel dimensions, scaled by
      * [textureRect] for a sub-region texture (the same thing Apple reports for a texture made from
      * a `CGImage`, whose size is likewise its pixel dimensions).
@@ -74,6 +105,16 @@ public class SKTexture internal constructor(
 
     /** How this texture is sampled when scaled. Defaults to [SKTextureFilteringMode.Linear]. */
     public var filteringMode: SKTextureFilteringMode = SKTextureFilteringMode.Linear
+
+    /**
+     * Whether this texture is drawn from mipmaps when shrunk, averaging its texels rather than
+     * reading the few nearest each pixel's center — Apple's `usesMipmaps`. Defaults to `false`.
+     * They're used with [SKTextureFilteringMode.Linear] only. Deviation: under OpenGL ES 2.0
+     * without `GL_OES_texture_npot`, a texture whose sides aren't powers of two has none. On
+     * Apple's iOS/tvOS simulators this changes nothing visible (the sample app's
+     * `SKTextureMipmapParityUITests`); this library follows Apple's documentation.
+     */
+    public var usesMipmaps: Boolean = false
 
     /**
      * Calls [completionHandler] once this texture is ready to draw — Apple's `preload`. As on
@@ -96,3 +137,55 @@ public class SKTexture internal constructor(
         }
     }
 }
+
+/**
+ * A bitmap of [width]x[height] pixels from [data]'s premultiplied RGBA bytes, which list the
+ * bottom row first (the top row first when [flipped]), as Apple's raw pixel data does.
+ */
+internal fun bitmapFromPixelData(
+    data: ByteBuffer,
+    width: Int,
+    height: Int,
+    flipped: Boolean,
+): Bitmap {
+    require(width > 0 && height > 0) { "A texture needs a size of at least one pixel: $width x $height." }
+    val rowBytes = width * BYTES_PER_PIXEL
+    require(data.remaining() >= rowBytes * height) {
+        "$width x $height pixels need ${rowBytes * height} bytes, not ${data.remaining()}."
+    }
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    writePixelData(data, bitmap, flipped)
+    return bitmap
+}
+
+/** Copies [data] (laid out as for [bitmapFromPixelData]) into [bitmap], premultiplied bytes as they are. */
+internal fun writePixelData(
+    data: ByteBuffer,
+    bitmap: Bitmap,
+    flipped: Boolean,
+) {
+    bitmap.copyPixelsFromBuffer(topRowFirst(data, bitmap.width, bitmap.height, flipped))
+}
+
+/**
+ * [data]'s first [width]x[height] pixels, from its position on, reordered top row first, the
+ * order a bitmap lists them in. [data] lists the bottom row first, or the top one when [flipped].
+ */
+internal fun topRowFirst(
+    data: ByteBuffer,
+    width: Int,
+    height: Int,
+    flipped: Boolean,
+): ByteBuffer {
+    val rowBytes = width * BYTES_PER_PIXEL
+    val start = data.position()
+    val ordered = ByteBuffer.allocate(rowBytes * height)
+    for (row in 0 until height) {
+        val source = if (flipped) row else height - 1 - row
+        for (i in 0 until rowBytes) ordered.put(data.get(start + source * rowBytes + i))
+    }
+    ordered.rewind()
+    return ordered
+}
+
+internal const val BYTES_PER_PIXEL: Int = 4

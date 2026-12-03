@@ -302,6 +302,9 @@ internal class SKSceneRenderer {
     /** The images of a transition's outgoing and incoming scenes, while one is drawn. */
     private val transitionImages = arrayOfNulls<SKOffscreenFramebuffer>(2)
 
+    /** Whether GL mipmaps textures of any size, not only those with power-of-two sides. */
+    private var mipmapsAnySize = false
+
     /** The largest texture side GL allows, which bounds a group's image. */
     private var maxTextureSize = 0
     private var vertexBuffer = allocateVertexBuffer(64 * FLOATS_PER_VERTEX)
@@ -319,6 +322,9 @@ internal class SKSceneRenderer {
         idleGroupFramebuffers.clear()
         transitionImages.fill(null)
         maxTextureSize = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
+        val version = GLES20.glGetString(GLES20.GL_VERSION).orEmpty()
+        val extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty()
+        mipmapsAnySize = !version.startsWith("OpenGL ES 2.") || "GL_OES_texture_npot" in extensions
     }
 
     /**
@@ -812,39 +818,44 @@ internal class SKSceneRenderer {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
+    /**
+     * [texture]'s GL texture, uploaded (again, if its pixels changed or the context was lost) and
+     * set up to sample as [texture] says. Leaves it bound.
+     */
     private fun textureId(
         texture: SKTexture?,
         resourceRegistry: SKResourceRegistry,
     ): Int {
         if (texture == null) return whiteTextureId
         val state = texture.gpuState
-        val alreadyUploaded = state.glTextureId != 0 && state.uploadedGeneration == resourceRegistry.generation
-        if (!alreadyUploaded) uploadTexture(texture, state, resourceRegistry)
+        synchronized(state) {
+            // A name from an older context (any generation mismatch) is meaningless in this one,
+            // and reusing it could alias a texture this context has since generated under the
+            // same name.
+            if (state.glTextureId == 0 || state.uploadedGeneration != resourceRegistry.generation) {
+                val ids = IntArray(1)
+                GLES20.glGenTextures(1, ids, 0)
+                state.glTextureId = ids[0]
+                state.uploadedGeneration = resourceRegistry.generation
+                state.uploadedContentVersion = -1
+                state.minFilter = 0
+                state.magFilter = 0
+            }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, state.glTextureId)
+            if (state.uploadedContentVersion != state.contentVersion) uploadPixels(texture.bitmap, state)
+            applySampling(texture, state)
+        }
         return state.glTextureId
     }
 
-    private fun uploadTexture(
-        texture: SKTexture,
+    private fun uploadPixels(
+        bitmap: Bitmap,
         state: SKTextureGpuState,
-        resourceRegistry: SKResourceRegistry,
     ) {
-        // A name from an older context (any generation mismatch) is meaningless in this one, and
-        // reusing it could alias a texture this context has since generated under the same name.
-        if (state.glTextureId == 0 || state.uploadedGeneration != resourceRegistry.generation) {
-            val ids = IntArray(1)
-            GLES20.glGenTextures(1, ids, 0)
-            state.glTextureId = ids[0]
-        }
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, state.glTextureId)
-        val filter =
-            if (texture.filteringMode == SKTextureFilteringMode.Nearest) GLES20.GL_NEAREST else GLES20.GL_LINEAR
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, filter)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, filter)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         // Bottom row first, so texture coordinates grow up the image, as Apple's do — what a
         // shader's `v_tex_coord` (and a texture it samples by its own coordinates) expects.
-        val bitmap = texture.bitmap
         val flipped =
             Bitmap.createBitmap(
                 bitmap,
@@ -857,8 +868,41 @@ internal class SKSceneRenderer {
             )
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, flipped, 0)
         if (flipped !== bitmap) flipped.recycle()
-        state.uploadedGeneration = resourceRegistry.generation
+        state.uploadedContentVersion = state.contentVersion
+        state.mipmappedContentVersion = -1
     }
+
+    /** Sets the bound texture's filters from [texture]'s, generating its mipmaps if it needs them. */
+    private fun applySampling(
+        texture: SKTexture,
+        state: SKTextureGpuState,
+    ) {
+        val linear = texture.filteringMode == SKTextureFilteringMode.Linear
+        val mipmapped = linear && texture.usesMipmaps && canMipmap(texture.bitmap)
+        if (mipmapped && state.mipmappedContentVersion != state.uploadedContentVersion) {
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+            state.mipmappedContentVersion = state.uploadedContentVersion
+        }
+        val minFilter =
+            when {
+                mipmapped -> GLES20.GL_LINEAR_MIPMAP_LINEAR
+                linear -> GLES20.GL_LINEAR
+                else -> GLES20.GL_NEAREST
+            }
+        val magFilter = if (linear) GLES20.GL_LINEAR else GLES20.GL_NEAREST
+        if (state.minFilter != minFilter) {
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, minFilter)
+            state.minFilter = minFilter
+        }
+        if (state.magFilter != magFilter) {
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, magFilter)
+            state.magFilter = magFilter
+        }
+    }
+
+    /** OpenGL ES 2.0 mipmaps only textures whose sides are powers of two, unless it has the extension. */
+    private fun canMipmap(bitmap: Bitmap): Boolean =
+        mipmapsAnySize || (isPowerOfTwo(bitmap.width) && isPowerOfTwo(bitmap.height))
 
     private fun createWhiteTexture(): Int {
         val ids = IntArray(1)
@@ -1056,3 +1100,5 @@ private fun allocateVertexBuffer(floatCapacity: Int): FloatBuffer =
         .allocateDirect(floatCapacity * BYTES_PER_FLOAT)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
+
+internal fun isPowerOfTwo(value: Int): Boolean = value > 0 && value and (value - 1) == 0

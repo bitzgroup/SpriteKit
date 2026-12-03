@@ -283,6 +283,22 @@ categories recur throughout and are called out once here rather than per item:
   relative to the passed-in texture's *underlying bitmap*, even if that texture is itself already
   a sub-rect. `SKTextureAtlas` (this constructor's only real use case in this library) never
   chains sub-rects, so this doesn't come up in practice.
+- **Textures from raw pixel data** (`SKTexture(data, size)`, `SKTexture(data, size, flipped)`,
+  `SKMutableTexture`) take Apple's layout, recorded on iOS/tvOS simulators: four bytes a pixel,
+  premultiplied red, green, blue and alpha, the first row the bottom one (the top one when
+  `flipped`). The bytes are used as they are, so a color brighter than its alpha allows adds that
+  much, as on Apple. Apple's `data` is a `ByteArray` here. As on Apple,
+  `SKTexture(data, size, rowLength, alignment)` ignores `rowLength` and `alignment` and reads the
+  rows tightly packed. `SKMutableTexture` starts clear; `modifyPixelData` calls its block with a
+  `ByteBuffer` of the pixels as last written and their length, before returning and on the
+  calling thread, and the texture is uploaded again the next time it's drawn. Its
+  `pixelFormat` initializer is left out: only the default format exists here.
+- **`SKTexture.usesMipmaps`** draws a shrunk texture from mipmaps, averaging its texels, with
+  `filteringMode` `Linear` only. On Apple's iOS/tvOS simulators it changes nothing visible; this
+  library follows Apple's documentation. Under OpenGL ES 2.0 without `GL_OES_texture_npot`, a
+  texture whose sides aren't powers of two has no mipmaps.
+- **`filteringMode` and `usesMipmaps` apply whenever they change**, after the texture has been
+  drawn too, as on Apple. (Before 0.5.0, a texture kept the filtering it was first drawn with.)
 - **`SKTexture.size()`** is the underlying `Bitmap`'s pixel dimensions (scaled by `textureRect`
   for a sub-region), the same as Apple reports for a texture made from a `CGImage` — an Android
   `Bitmap` carries no separate point/pixel scale factor the way a `UIImage` does. As on Apple,
@@ -1006,5 +1022,4 @@ categories recur throughout and are called out once here rather than per item:
 - **`SK3DNode`** — SceneKit content inside a scene; there is no SceneKit on Android.
 - **`SKRenderer`** — rendering a scene into a caller-supplied Metal command buffer; this library
   draws only through `SKView`.
-- **`SKMutableTexture`** — textures whose pixels are rewritten in place.
 - **`SKReachConstraints`** / `SKAction.reach(to:…)` — inverse kinematics.
