@@ -9,15 +9,19 @@ package jp.co.bitz.spritekit
  * configuring instances of this one class rather than separate subclasses, matching Apple's own
  * shape here.
  *
- * Only this subset of Apple's field kinds is implemented — noise, turbulence, electric, magnetic,
- * spring, vortex, and checkerboard-texture fields aren't; see `docs/ROADMAP.md`'s "Explicitly Out
- * of Scope". Apple's `region` property isn't implemented either — every field is always unbounded
- * (as if `region` were `null`), since this port has no `SKRegion` implementation, the same
- * limitation `SKConstraint` has. [isExclusive] is stored but not enforced. See
- * `docs/API_COMPATIBILITY.md`.
+ * Fields work in meters (150 points), as Apple's do: a field's force is in newtons, and a body
+ * accelerates by it divided by its mass. Distances are measured from the field node, in meters,
+ * never less than [minimumRadius].
+ *
+ * Every kind of Apple's is implemented except the texture-driven velocity field
+ * (`velocityField(with:)`). [noiseField] and [turbulenceField] use this port's own noise, not
+ * Apple's. Apple's `region` property isn't implemented — every field is always unbounded (as if
+ * `region` were `null`), since this port has no `SKRegion` implementation, the same limitation
+ * `SKConstraint` has. [isExclusive] is stored but not enforced. See `docs/API_COMPATIBILITY.md`.
  */
 public class SKFieldNode private constructor(
     internal val kind: SKFieldKind,
+    internal val evaluator: SKFieldForceEvaluator? = null,
 ) : SKNode() {
     /**
      * Scales this field's effect. Negative values reverse it (e.g. a repelling
@@ -30,11 +34,24 @@ public class SKFieldNode private constructor(
     /**
      * The exponent of how a field weakens with distance from this node: its strength is
      * divided by the distance in meters (150 points) raised to this power, so `0` keeps it constant
-     * and `2` is inverse-square. Applies to [radialGravityField], [linearGravityField] and, on
-     * physics bodies, [dragField], as on Apple; [velocityField] ignores it. Defaults to `2` for
-     * [radialGravityField] and `0` for the others, matching Apple.
+     * and `2` is inverse-square. [velocityField] and [customField] ignore it, and so do particles
+     * under [dragField]. Defaults, as on Apple, to `2` for [radialGravityField], `-1` for
+     * [springField] (so it pulls harder the farther away), `1` for [electricField] and
+     * [magneticField], and `0` for the others.
      */
-    public var falloff: Float = if (kind == SKFieldKind.RadialGravity) 2f else 0f
+    public var falloff: Float = kind.defaultFalloff
+
+    /**
+     * How smooth [noiseField] and [turbulenceField] are, from `0` (rough) to `1` (smooth). Stored
+     * as given, not clamped, as on Apple. Defaults to `0`.
+     */
+    public var smoothness: Float = 0f
+
+    /**
+     * How fast [noiseField] and [turbulenceField] change over time; `0` keeps them still. Defaults
+     * to `0`.
+     */
+    public var animationSpeed: Float = 0f
 
     /**
      * The distance, in points, below which [falloff] stops strengthening the field further,
@@ -58,12 +75,13 @@ public class SKFieldNode private constructor(
 
     /**
      * The acceleration [linearGravityField] applies (in meters per second squared, multiplied by
-     * [strength] and *not* normalized, as on Apple) or the target velocity [velocityField] drives
-     * bodies towards. Unused by [radialGravityField]/[dragField].
+     * [strength] and *not* normalized, as on Apple — turned with this node's rotation in the
+     * scene, its parents' included) or the target velocity [velocityField] drives bodies towards.
+     * Unused by the other kinds.
      */
     public var direction: Vector2 = Vector2.Zero
 
-    override fun copy(): SKFieldNode = copyInto(SKFieldNode(kind))
+    override fun copy(): SKFieldNode = copyInto(SKFieldNode(kind, evaluator))
 
     override fun copyState(target: SKNode) {
         super.copyState(target)
@@ -75,6 +93,8 @@ public class SKFieldNode private constructor(
         target.isExclusive = isExclusive
         target.categoryBitMask = categoryBitMask
         target.direction = direction
+        target.smoothness = smoothness
+        target.animationSpeed = animationSpeed
     }
 
     public companion object {
@@ -106,13 +126,105 @@ public class SKFieldNode private constructor(
          */
         public fun velocityField(vector: Vector2): SKFieldNode =
             SKFieldNode(SKFieldKind.Velocity).apply { direction = vector }
+
+        /**
+         * A field that pulls bodies towards this node like a spring: `strength × d` newtons at `d`
+         * meters (with the default [falloff] of `-1`), so a lighter body swings faster.
+         */
+        public fun springField(): SKFieldNode = SKFieldNode(SKFieldKind.Spring)
+
+        /**
+         * A field that pushes charged bodies away from this node (and pulls oppositely charged
+         * ones): `strength × charge / d` newtons with the default [falloff] of `1`. An uncharged
+         * body feels nothing. See [SKPhysicsBody.charge].
+         */
+        public fun electricField(): SKFieldNode = SKFieldNode(SKFieldKind.Electric)
+
+        /**
+         * A field that pushes moving bodies sideways: `velocity × B` newtons, with velocity in
+         * meters per second and `B` being `strength / d` (default [falloff] `1`) out of the screen,
+         * so a body moving up is pushed right. As on Apple (recorded on iOS/tvOS simulators), the
+         * body's charge only switches it on: any nonzero charge, of either sign, feels the same
+         * force, and an uncharged body none.
+         */
+        public fun magneticField(): SKFieldNode = SKFieldNode(SKFieldKind.Magnetic)
+
+        /**
+         * A field that pushes bodies around this node, counterclockwise for a positive [strength],
+         * at right angles to the line from it, whatever their velocity. As on Apple (recorded on
+         * iOS/tvOS simulators), the push is `strength / mass` newtons — so a body accelerates by
+         * `strength / mass²` — and nothing while `|strength × mass|` is below 2⁻¹⁵.
+         */
+        public fun vortexField(): SKFieldNode = SKFieldNode(SKFieldKind.Vortex)
+
+        /**
+         * A field that pushes bodies with a force that varies smoothly from place to place, by up
+         * to about [strength] newtons, and changes over time at [animationSpeed]. The noise is
+         * this port's own, not Apple's; see `docs/API_COMPATIBILITY.md`.
+         */
+        public fun noiseField(
+            smoothness: Float,
+            animationSpeed: Float,
+        ): SKFieldNode =
+            SKFieldNode(SKFieldKind.Noise).apply {
+                this.smoothness = smoothness
+                this.animationSpeed = animationSpeed
+            }
+
+        /**
+         * A field like [noiseField] whose push is an acceleration growing with the square of a
+         * body's speed, whatever its mass, as Apple's is; a body at rest feels nothing.
+         */
+        public fun turbulenceField(
+            smoothness: Float,
+            animationSpeed: Float,
+        ): SKFieldNode =
+            SKFieldNode(SKFieldKind.Turbulence).apply {
+                this.smoothness = smoothness
+                this.animationSpeed = animationSpeed
+            }
+
+        /**
+         * A field whose force [evaluator] works out, in newtons along the scene's axes, for each
+         * body it affects every physics step. See [SKFieldForceEvaluator] for what it's given.
+         */
+        public fun customField(evaluator: SKFieldForceEvaluator): SKFieldNode =
+            SKFieldNode(SKFieldKind.Custom, evaluator)
     }
 }
 
+/**
+ * Works out a [SKFieldNode.customField]'s force, in newtons along the scene's axes — Apple's
+ * `SKFieldForceEvaluator`. It's given, as Apple's is (recorded on iOS/tvOS simulators):
+ * - `position`: the body's position from the field node, in meters, turned by the field node's
+ *   rotation in the scene (not undone: a field turned a quarter turn counterclockwise sees a body
+ *   to its right as above it), with its scale left out;
+ * - `velocity`: the body's velocity in meters per second, turned the same way;
+ * - `mass` and `charge`: the body's;
+ * - `time`: how long the world has simulated with bodies in it, in seconds. Apple documents this
+ *   as the time step, but passes the running time.
+ */
+public typealias SKFieldForceEvaluator = (
+    position: Vector2,
+    velocity: Vector2,
+    mass: Float,
+    charge: Float,
+    time: Double,
+) -> Vector2
+
 /** Which built-in behavior an [SKFieldNode] instance was configured with — not part of the public API. */
-internal enum class SKFieldKind {
-    RadialGravity,
+internal enum class SKFieldKind(
+    val defaultFalloff: Float = 0f,
+) {
+    RadialGravity(defaultFalloff = 2f),
     LinearGravity,
     Drag,
     Velocity,
+    Spring(defaultFalloff = -1f),
+    Electric(defaultFalloff = 1f),
+    Magnetic(defaultFalloff = 1f),
+    Vortex,
+    Noise,
+    Turbulence,
+    Custom,
 }
