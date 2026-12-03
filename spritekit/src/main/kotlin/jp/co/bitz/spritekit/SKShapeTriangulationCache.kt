@@ -47,7 +47,8 @@ internal class SKShapeTriangulationCache(
  * Every [SKShapeNode] property that shapes its stroke geometry — the part of the cache key besides
  * the [Path] instance itself — plus [antialiasPixelSize]: one screen pixel in the shape's local
  * units when [SKShapeNode.isAntialiased] (see [triangulateAntialiasedStroke]), `0` for a hard-edged
- * outline. Changing any of them re-triangulates.
+ * outline, and [glowWidth], [SKShapeNode.glowWidth] for an antialiased outline (a hard-edged one
+ * draws no glow, as on Apple), else `0`. Changing any of them re-triangulates.
  */
 internal data class SKStrokeStyle(
     val lineWidth: Float,
@@ -55,6 +56,7 @@ internal data class SKStrokeStyle(
     val lineJoin: LineJoin,
     val miterLimit: Float,
     val antialiasPixelSize: Float,
+    val glowWidth: Float = 0f,
 )
 
 /** The bounding box of [vertices]' [fillRanges] slices, or `null` if every range is empty. */
@@ -71,8 +73,9 @@ internal fun fillBoundsOf(
  * computed from this exact [path] instance (mutating a `Path` in place and reusing it is not
  * supported — assign a new `Path` instead) and the same stroke style ([SKShapeNode.lineWidth],
  * [SKShapeNode.lineCap], [SKShapeNode.lineJoin], [SKShapeNode.miterLimit], and — when
- * [SKShapeNode.isAntialiased] — [pixelSize], one screen pixel in local units; a caller that only
- * needs the contours passes `null` to keep whatever the cache was built with), and recomputing
+ * [SKShapeNode.isAntialiased] — [SKShapeNode.glowWidth] and [pixelSize], one screen pixel in local
+ * units; a caller that only needs the contours passes `null` to keep whatever the cache was built
+ * with), and recomputing
  * (flatten, then ear-clip fill / ribbon stroke) otherwise.
  *
  * [SKRenderCommandList.kt]'s `addShapeCommands` calls this for every shape on every frame, so the
@@ -93,7 +96,9 @@ internal fun triangulatedShape(
             pixelSize != null -> pixelSize
             else -> cached?.strokeStyle?.antialiasPixelSize ?: 0f
         }
-    val strokeStyle = SKStrokeStyle(node.lineWidth, node.lineCap, node.lineJoin, node.miterLimit, antialiasPixelSize)
+    val glowWidth = if (node.isAntialiased) maxOf(node.glowWidth, 0f) else 0f
+    val strokeStyle =
+        SKStrokeStyle(node.lineWidth, node.lineCap, node.lineJoin, node.miterLimit, antialiasPixelSize, glowWidth)
     if (cached != null && cached.path === path && cached.strokeStyle == strokeStyle) return cached
 
     val contours = flattenPath(path)
@@ -139,6 +144,7 @@ private fun strokeMesh(
             style.lineJoin,
             style.miterLimit,
             style.antialiasPixelSize,
+            style.glowWidth,
         )
     } else {
         val triangles =

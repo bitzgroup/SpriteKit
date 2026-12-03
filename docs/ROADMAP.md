@@ -164,8 +164,8 @@ built on. See `docs/ARCHITECTURE.md` for the full design.*
       sprites and labels (both still just textured quads) in one draw list — needed because all
       three node types must sort together, not as separate draw passes
 - [x] `SKShapeNode` — `path` (an `android.graphics.Path`, this library's `CGPath` stand-in),
-      `strokeColor`/`fillColor`/`lineWidth`/`glowWidth` (stored, not rendered — see
-      `docs/API_COMPATIBILITY.md`). Fill via ear-clipping triangulation (`triangulateFill`),
+      `strokeColor`/`fillColor`/`lineWidth`/`glowWidth` (`glowWidth` stored, not rendered, at
+      the time; drawn since — see `docs/API_COMPATIBILITY.md`). Fill via ear-clipping triangulation (`triangulateFill`),
       stroke via a per-segment quad ribbon (`triangulateStroke`) — both pure Kotlin and
       unit-tested; flattening the `Path`'s curves into line segments first (`flattenPath`, via
       `PathMeasure`) is not, for the same Android-API-safety reasons as everything else touching

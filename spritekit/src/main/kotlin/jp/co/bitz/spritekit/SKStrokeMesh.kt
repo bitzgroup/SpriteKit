@@ -5,7 +5,6 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -37,11 +36,17 @@ internal const val ANTIALIAS_MIN_HALF_WIDTH_PIXELS = 1.2f
 /**
  * [triangulateStroke]'s outline, antialiased the way Apple's `SKShapeNode` antialiases one: an
  * opaque core [ANTIALIAS_INNER_PIXELS] narrower than the outline on each side, wrapped in a
- * fringe whose vertex alphas fade from `1` at the core to `0` [ANTIALIAS_OUTER_PIXELS] outside
- * the outline — along both sides, around the outer side of every join, and around both ends of
- * an open outline. [pixelSize] is one pixel in the shape's local units: Apple sizes the fade in
- * screen pixels at the node's own scale of `1`, so scaling the node scales the fade with it
- * (verified on iOS/tvOS simulators).
+ * fringe whose vertex alphas fade from `1` at the core to `0` [ANTIALIAS_OUTER_PIXELS] plus
+ * [glowWidth] outside the outline — along both sides, around the outer side of every join and
+ * around round ends. Butt and square ends stop sharply: a butt end at the endpoint, a square one
+ * at the core's own square end. [pixelSize] is one pixel in the shape's local units: Apple sizes
+ * the fade in screen pixels at the node's own scale of `1`, so scaling the node scales the fade
+ * with it; [glowWidth] is in local units already (verified on iOS/tvOS simulators).
+ *
+ * Where a fringe meets a turn, its clear edge is the fade's width beyond the core's corner along
+ * the turn's bisector, as Apple's is — not as far as a miter would reach — so across a 90° turn
+ * the fade is `√2` times steeper on the inner side, and reaches the fade's width past the
+ * outer miter tip.
  */
 @Suppress("LongParameterList")
 internal fun triangulateAntialiasedStroke(
@@ -52,64 +57,83 @@ internal fun triangulateAntialiasedStroke(
     lineJoin: LineJoin,
     miterLimit: Float,
     pixelSize: Float,
+    glowWidth: Float = 0f,
 ): SKStrokeMesh {
     val points = dedupeConsecutivePoints(dedupeClosingPoint(contour))
     if (points.size < 2 || lineWidth <= 0f) return SKStrokeMesh(emptyList(), emptyList())
 
     val halfWidth = maxOf(lineWidth / 2f, ANTIALIAS_MIN_HALF_WIDTH_PIXELS * pixelSize)
     val inner = maxOf(halfWidth - ANTIALIAS_INNER_PIXELS * pixelSize, 0f)
-    val outer = halfWidth + ANTIALIAS_OUTER_PIXELS * pixelSize
+    val outer = halfWidth + ANTIALIAS_OUTER_PIXELS * pixelSize + maxOf(glowWidth, 0f)
     val isClosed = closed && points.size > 2
-    // A butt end's fade starts inside the endpoint, as it does along the sides; square and round
-    // ends already reach past it.
-    val core = if (!isClosed && lineCap == LineCap.Butt) shortenEnds(points, halfWidth - inner) else points
 
     val mesh = StrokeMeshBuilder(inner, outer)
-    mesh.addOpaque(triangulateStroke(core, inner * 2f, isClosed, lineCap, lineJoin, miterLimit))
-    val segmentCount = if (isClosed) core.size else core.size - 1
-    for (i in 0 until segmentCount) {
-        val a = core[i]
-        val b = core[(i + 1) % core.size]
-        val normal = leftNormal(b - a)
-        mesh.addSideFringe(a, b, normal)
-        mesh.addSideFringe(b, a, -normal)
-    }
-    val joinVertices = if (isClosed) core.indices else 1 until core.size - 1
+    mesh.addOpaque(triangulateStroke(points, inner * 2f, isClosed, lineCap, lineJoin, miterLimit))
+    val count = points.size
+    val joinVertices = if (isClosed) points.indices else 1 until count - 1
+    // Each join's corner on the inner side of its turn, shared by the fringes of both segments.
+    val innerCorners = arrayOfNulls<InnerCorner>(count)
     for (i in joinVertices) {
-        val prev = core[(i - 1 + core.size) % core.size]
-        val next = core[(i + 1) % core.size]
-        mesh.addJoinFringe(prev, core[i], next, lineJoin, miterLimit)
+        innerCorners[i] = innerCorner(points[(i - 1 + count) % count], points[i], points[(i + 1) % count], inner, outer)
+    }
+    val segmentCount = if (isClosed) count else count - 1
+    for (i in 0 until segmentCount) {
+        val j = (i + 1) % count
+        mesh.addSegmentFringes(points[i], points[j], innerCorners[i], innerCorners[j])
+    }
+    for (i in joinVertices) {
+        val prev = points[(i - 1 + count) % count]
+        val next = points[(i + 1) % count]
+        mesh.addJoinFringe(prev, points[i], next, lineJoin, miterLimit)
     }
     if (!isClosed) {
-        mesh.addCapFringe(core[0], core[0] - core[1], lineCap)
-        mesh.addCapFringe(core.last(), core.last() - core[core.size - 2], lineCap)
+        mesh.addCapFringe(points[0], points[0] - points[1], lineCap)
+        mesh.addCapFringe(points.last(), points.last() - points[count - 2], lineCap)
     }
     return mesh.build()
 }
 
 /**
- * [points] with its first and last points each moved [amount] toward its neighbor — at most half
- * the end segment for a single segment, so the two ends never cross.
+ * A join's corner on the inner side of its turn: where the opaque core's two edges meet ([core]),
+ * and the fade's width past it along the bisector ([clear]); [side] points to that side.
  */
-private fun shortenEnds(
-    points: List<Vector2>,
-    amount: Float,
-): List<Vector2> {
-    if (amount <= 0f) return points
-    val result = points.toMutableList()
-    val limitDivisor = if (points.size == 2) 2f else 1f
+private class InnerCorner(
+    val core: Vector2,
+    val clear: Vector2,
+    val side: Vector2,
+)
 
-    fun moved(
-        end: Vector2,
-        toward: Vector2,
-    ): Vector2 {
-        val length = hypot(toward.x - end.x, toward.y - end.y)
-        return end + (toward - end).normalized() * minOf(amount, length / limitDivisor)
-    }
-    result[0] = moved(points[0], points[1])
-    result[result.lastIndex] = moved(points.last(), points[points.size - 2])
-    return result
+/**
+ * The inner corner of the turn at [curr], or `null` for a straight run, or a turn so sharp the
+ * core's edges meet more than [INNER_CORNER_MAX_RATIO] half-widths away — there each segment's
+ * fringe ends square at the joint instead.
+ */
+private fun innerCorner(
+    prev: Vector2,
+    curr: Vector2,
+    next: Vector2,
+    inner: Float,
+    outer: Float,
+): InnerCorner? {
+    val incoming = curr - prev
+    val outgoing = next - curr
+    val turn = cross(incoming, outgoing)
+    // Toward the inside of the turn: left for a counterclockwise turn.
+    val side = if (turn > 0f) 1f else -1f
+    val n1 = leftNormal(incoming) * side
+    val n2 = leftNormal(outgoing) * side
+    val bisector = (n1 + n2).normalized()
+    val cosHalf = bisector dot n1
+    if (turn == 0f || cosHalf <= 1f / INNER_CORNER_MAX_RATIO) return null
+    val core = curr + bisector * (inner / cosHalf)
+    return InnerCorner(core, core + bisector * (outer - inner), bisector)
 }
+
+/**
+ * The sharpest inner corner, as the ratio of its miter length to the half-width, that the fringes
+ * of both segments meet at; past it they end square at the joint.
+ */
+private const val INNER_CORNER_MAX_RATIO = 10f
 
 /** Accumulates an antialiased outline's triangles and their vertex alphas. */
 private class StrokeMeshBuilder(
@@ -140,6 +164,29 @@ private class StrokeMeshBuilder(
         alphas += listOf(1f, 0f, 0f, 1f, 0f, 1f)
     }
 
+    /**
+     * The fringes along both sides of segment `from → to`, each ending at [fromCorner] or
+     * [toCorner] where that is the inner corner of a turn on its side, else square at the end.
+     */
+    fun addSegmentFringes(
+        from: Vector2,
+        to: Vector2,
+        fromCorner: InnerCorner?,
+        toCorner: InnerCorner?,
+    ) {
+        val normal = leftNormal(to - from)
+        for (side in listOf(normal, -normal)) {
+            val start = fromCorner?.takeIf { it.side dot side > 0f }
+            val end = toCorner?.takeIf { it.side dot side > 0f }
+            addBand(
+                start?.core ?: (from + side * inner),
+                start?.clear ?: (from + side * outer),
+                end?.clear ?: (to + side * outer),
+                end?.core ?: (to + side * inner),
+            )
+        }
+    }
+
     /** The fringe along the side of segment `from → to` that [normal] (a unit vector) points to. */
     fun addSideFringe(
         from: Vector2,
@@ -148,8 +195,8 @@ private class StrokeMeshBuilder(
     ) = addBand(from + normal * inner, from + normal * outer, to + normal * outer, to + normal * inner)
 
     /**
-     * The fringe around the outer side of the turn at [curr], following the join's own shape. The
-     * inner side needs none: each segment's core already covers the other's fringe there.
+     * The fringe around the outer side of the turn at [curr], following the join's own shape: past
+     * a miter's tip, it reaches the fade's width beyond the core's tip along the bisector.
      */
     fun addJoinFringe(
         prev: Vector2,
@@ -172,7 +219,7 @@ private class StrokeMeshBuilder(
             lineJoin == LineJoin.Round -> addArcFringe(curr, arcDirections(n1, n2))
             lineJoin == LineJoin.Miter && ratio <= miterLimit -> {
                 val tipInner = curr + bisector * (inner * ratio)
-                val tipOuter = curr + bisector * (outer * ratio)
+                val tipOuter = tipInner + bisector * (outer - inner)
                 addBand(curr + n1 * inner, curr + n1 * outer, tipOuter, tipInner)
                 addBand(tipInner, tipOuter, curr + n2 * outer, curr + n2 * inner)
             }
@@ -180,7 +227,11 @@ private class StrokeMeshBuilder(
         }
     }
 
-    /** The fringe around an open outline's [end], where [outward] points away from the line. */
+    /**
+     * The fringe around an open outline's [end], where [outward] points away from the line: around
+     * a round end, and along the sides of a square one, whose end itself stays sharp as a butt
+     * end's does.
+     */
     fun addCapFringe(
         end: Vector2,
         outward: Vector2,
@@ -189,29 +240,14 @@ private class StrokeMeshBuilder(
         val direction = outward.normalized()
         if (direction == Vector2.Zero) return
         val normal = Vector2(-direction.y, direction.x)
-        if (lineCap == LineCap.Round) {
-            addArcFringe(end, arcDirections(normal, -normal, through = direction))
-            return
-        }
-        // Where the opaque core stops: at the (already moved in) end for a butt cap, half the
-        // core's width past it for a square one, whose sides then need fringe of their own.
-        val coreEnd = if (lineCap == LineCap.Square) end + direction * inner else end
-        if (lineCap == LineCap.Square) {
-            addSideFringe(end, coreEnd, normal)
-            addSideFringe(coreEnd, end, -normal)
-        }
-        val reach = direction * (outer - inner)
-        addBand(
-            coreEnd + normal * inner,
-            coreEnd + normal * inner + reach,
-            coreEnd - normal * inner + reach,
-            coreEnd - normal * inner,
-        )
-        for (sign in listOf(1f, -1f)) {
-            val corner = coreEnd + normal * (inner * sign)
-            val sideOuter = coreEnd + normal * (outer * sign)
-            vertices += listOf(corner, sideOuter, sideOuter + reach, corner, sideOuter + reach, corner + reach)
-            alphas += listOf(1f, 0f, 0f, 1f, 0f, 0f)
+        when (lineCap) {
+            LineCap.Round -> addArcFringe(end, arcDirections(normal, -normal, through = direction))
+            LineCap.Square -> {
+                val coreEnd = end + direction * inner
+                addSideFringe(end, coreEnd, normal)
+                addSideFringe(coreEnd, end, -normal)
+            }
+            LineCap.Butt -> Unit
         }
     }
 
