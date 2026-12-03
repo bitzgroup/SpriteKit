@@ -239,8 +239,8 @@ internal class SKProgramBinding(
 /**
  * Where one [SKSceneRenderer] call draws: a framebuffer of [width]x[height] pixels (`0`, the view's
  * own), a `glViewport` of [viewportSize] at [viewportOffset], into whose pixels [toPixels] maps the
- * commands' vertices, each vertex's alpha scaled by [globalAlpha] and everything clipped to
- * [outerClip]. [depth] counts the [SKRenderGroup]s it's drawn inside: each depth has mask
+ * commands' vertices, each vertex's alpha scaled by [globalAlpha]; [mvp] takes the vertices on to
+ * GL's clip space. [depth] counts the [SKRenderGroup]s it's drawn inside: each depth has mask
  * framebuffers of its own, so a group's crop nodes leave those of the target drawing it alone.
  * Also tracks which [SKRenderMask] each of them holds while it draws.
  */
@@ -253,14 +253,11 @@ private class SKDrawTarget(
     val viewportOffset: Vector2,
     val viewportSize: Vector2,
     val globalAlpha: Float = 1f,
-    val outerClip: Rect? = null,
     val depth: Int = 0,
+    val mvp: FloatArray = toPixels.toClipSpace(viewportSize.x, viewportSize.y),
 ) {
     val masksInSlots = mutableListOf<SKRenderMask?>()
     val slots = IdentityHashMap<SKRenderMask, Int>()
-
-    /** [toPixels] into GL's clip space: the vertex shader's `u_MVP`. */
-    val mvp: FloatArray = toPixels.toClipSpace(viewportSize.x, viewportSize.y)
 
     fun bind(framebuffer: Int) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
@@ -302,6 +299,9 @@ internal class SKSceneRenderer {
     /** Framebuffers [SKRenderGroup]s were drawn into, kept for the next group of the same size. */
     private val idleGroupFramebuffers = ArrayDeque<SKOffscreenFramebuffer>()
 
+    /** The images of a transition's outgoing and incoming scenes, while one is drawn. */
+    private val transitionImages = arrayOfNulls<SKOffscreenFramebuffer>(2)
+
     /** The largest texture side GL allows, which bounds a group's image. */
     private var maxTextureSize = 0
     private var vertexBuffer = allocateVertexBuffer(64 * FLOATS_PER_VERTEX)
@@ -317,22 +317,17 @@ internal class SKSceneRenderer {
         // A new context: the old framebuffers went with the old one.
         maskFramebuffers.clear()
         idleGroupFramebuffers.clear()
+        transitionImages.fill(null)
         maxTextureSize = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
     }
 
     /**
-     * Clears the frame to [clearColor], or else [SKScene.backgroundColor] (unless [clearFirst] is
-     * `false`, for a layer drawn on top of one already on screen — see `SKTransitionLayers.kt`;
-     * such a layer, when opaque, still fills its own viewport area, within [outerClip], with
-     * [SKScene.backgroundColor]), then draws [scene]'s
-     * content into a `glViewport` of [viewportSize] (defaulting to the full [viewWidth]x
-     * [viewHeight]) at [viewportOffset], each vertex's alpha additionally scaled by [globalAlpha],
-     * and — if set — every command clipped to [outerClip] (in the same space as the commands'
-     * vertices). [allowsTransparency] keeps
-     * the background's alpha (see [SKView.allowsTransparency]). [pixelSize] is passed to
+     * Clears [framebuffer] (the view's own when `null`), [viewWidth]x[viewHeight] pixels, to
+     * [SKScene.backgroundColor] and draws [scene]'s content into it. [allowsTransparency] keeps the
+     * background's alpha (see [SKView.allowsTransparency]). [pixelSize] is passed to
      * [buildRenderCommands]. [showsPhysics] draws every physics body's outline on top, one view
      * pixel wide (see [physicsOutlineCommands]). Returns what the frame cost, for [SKView]'s
-     * statistics overlay.
+     * statistics overlay. Leaves [framebuffer] bound.
      */
     @Suppress("LongParameterList")
     fun draw(
@@ -340,15 +335,10 @@ internal class SKSceneRenderer {
         viewWidth: Int,
         viewHeight: Int,
         resourceRegistry: SKResourceRegistry,
-        viewportOffset: Vector2 = Vector2.Zero,
-        viewportSize: Vector2? = null,
-        globalAlpha: Float = 1f,
-        clearFirst: Boolean = true,
-        clearColor: Int? = null,
-        outerClip: Rect? = null,
         allowsTransparency: Boolean = false,
         pixelSize: Float = 0f,
         showsPhysics: Boolean = false,
+        framebuffer: SKOffscreenFramebuffer? = null,
     ): SKRenderStatistics {
         val projection =
             computeSceneProjection(
@@ -359,34 +349,96 @@ internal class SKSceneRenderer {
                 viewHeight,
                 hasCamera = scene.camera != null,
             )
-        val size = viewportSize ?: Vector2(viewWidth.toFloat(), viewHeight.toFloat())
+        val size = Vector2(viewWidth.toFloat(), viewHeight.toFloat())
         val toPixels = SKAffineTransform.fromProjection(projection, size.x, size.y)
-        val target = SKDrawTarget(0, viewWidth, viewHeight, toPixels, viewportOffset, size, globalAlpha, outerClip)
-        GLES20.glViewport(viewportOffset.x.toInt(), viewportOffset.y.toInt(), size.x.toInt(), size.y.toInt())
-
-        if (clearFirst) {
-            val clear = backgroundClearColor(clearColor ?: scene.backgroundColor, allowsTransparency)
-            GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        } else if (globalAlpha >= 1f) {
-            // An opaque layer drawn over another (a transition panel or sliding scene) covers its
-            // own area with its scene's background, as Apple's transitions show the whole scene.
-            val clear = backgroundClearColor(scene.backgroundColor, allowsTransparency)
-            GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
-            val area = outerClip ?: Rect(projection.left, projection.bottom, projection.right, projection.top)
-            applyScissor(area, target)
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        }
+        val target = SKDrawTarget(framebuffer?.framebuffer ?: 0, viewWidth, viewHeight, toPixels, Vector2.Zero, size)
+        target.bind(target.framebuffer)
+        val clear = backgroundClearColor(scene.backgroundColor, allowsTransparency)
+        GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
         var commands = buildRenderCommands(scene, pixelSize)
         if (showsPhysics) {
             val unitsPerPixel = (projection.right - projection.left) / size.x
             commands = commands + physicsOutlineCommands(scene, scene.camera ?: scene, unitsPerPixel)
         }
-        val statistics = drawCommands(commands, resourceRegistry, target, target.framebuffer)
+        return drawCommands(commands, resourceRegistry, target, target.framebuffer)
+    }
+
+    /**
+     * Draws [frame], a transition's, between [outgoing] and [incoming] over the whole
+     * [viewWidth]x[viewHeight] view: each scene it shows is first drawn, as [draw] would draw it,
+     * into a framebuffer the size of the view, and then that image is drawn as each of its layers
+     * places it. The other arguments are [draw]'s.
+     */
+    @Suppress("LongParameterList")
+    fun drawTransition(
+        frame: SKTransitionFrame,
+        outgoing: SKScene,
+        incoming: SKScene,
+        viewWidth: Int,
+        viewHeight: Int,
+        resourceRegistry: SKResourceRegistry,
+        allowsTransparency: Boolean = false,
+        pixelSize: Float = 0f,
+        showsPhysics: Boolean = false,
+    ): SKRenderStatistics {
+        var statistics = SKRenderStatistics.Zero
+        val images = mutableMapOf<Boolean, SKOffscreenFramebuffer>()
+        for (useToScene in frame.layers.map { it.useToScene }.distinct()) {
+            val image = transitionImage(if (useToScene) 1 else 0, viewWidth, viewHeight)
+            val scene = if (useToScene) incoming else outgoing
+            statistics +=
+                draw(scene, viewWidth, viewHeight, resourceRegistry, allowsTransparency, pixelSize, showsPhysics, image)
+            images[useToScene] = image
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
+        val clear = backgroundClearColor(frame.clearColor, allowsTransparency)
+        GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        val size = Vector2(viewWidth.toFloat(), viewHeight.toFloat())
+        val identity = SKAffineTransform(1f, 0f, 0f, 1f, 0f, 0f)
+        for (layer in frame.layers) {
+            val target =
+                SKDrawTarget(
+                    0,
+                    viewWidth,
+                    viewHeight,
+                    identity,
+                    Vector2.Zero,
+                    size,
+                    mvp = layer.transform.toClipSpace(),
+                )
+            val image = images.getValue(layer.useToScene).texture
+            drawRun(listOf(transitionLayerCommand(layer)), resourceRegistry, target, null, false, image)
+            statistics += SKRenderStatistics(drawCount = 1, quadCount = 1)
+        }
         return statistics
+    }
+
+    /**
+     * Transition image [index] (`0` for the outgoing scene, `1` for the incoming one), (re)created
+     * at [width]x[height] if it isn't that size.
+     */
+    private fun transitionImage(
+        index: Int,
+        width: Int,
+        height: Int,
+    ): SKOffscreenFramebuffer {
+        val existing = transitionImages[index]
+        if (existing != null && existing.width == width && existing.height == height) return existing
+        existing?.release()
+        return SKOffscreenFramebuffer(width, height).also { transitionImages[index] = it }
+    }
+
+    /** Releases the transition images, once a transition has finished. */
+    fun releaseTransitionImages() {
+        for (index in transitionImages.indices) {
+            transitionImages[index]?.release()
+            transitionImages[index] = null
+        }
     }
 
     /**
@@ -485,7 +537,6 @@ internal class SKSceneRenderer {
             image?.let(idleGroupFramebuffers::addLast)
             index += run.size
         }
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         return statistics
     }
 
@@ -504,7 +555,6 @@ internal class SKSceneRenderer {
         val toImage = group.toImage(width, height) ?: return null
         val framebuffer = groupFramebuffer(width, height)
         framebuffer.bind()
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         val clear = backgroundClearColor(group.background ?: Color.TRANSPARENT, allowsTransparency = true)
         GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -542,7 +592,6 @@ internal class SKSceneRenderer {
         val framebuffer = maskFramebuffer(target.depth, slot, target.width, target.height)
         if (target.masksInSlots.getOrNull(slot) === mask) return framebuffer
         target.bind(framebuffer.framebuffer)
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         drawCommands(mask.commands, resourceRegistry, target, framebuffer.framebuffer, maskPass = true)
@@ -594,7 +643,6 @@ internal class SKSceneRenderer {
         image: Int? = null,
     ) {
         val first = run.first()
-        applyScissor(target.outerClip, target)
         if (maskPass) applyBlendMode(SKBlendMode.Alpha) else applyBlendMode(first.blendMode)
 
         val binding =
@@ -871,31 +919,36 @@ private fun takeRun(
 }
 
 /**
- * Enables/configures (or disables) `GL_SCISSOR_TEST` for [clipRect] — in the same space as
- * render command vertices — mapped through [target]'s [SKDrawTarget.toPixels] (an axis-aligned
- * mapping, for the view's own targets) into its `glViewport`, in `glScissor`'s window-pixel,
- * bottom-left-origin coordinates (the scissor box, unlike the vertices, isn't moved by the
- * viewport). `null` disables scissoring. For transition panels.
+ * The quad [layer] draws: its part of the view, in the view's normalized coordinates (`-1..1`),
+ * showing the same part of its scene's image, in white at its brightness and alpha.
  */
-private fun applyScissor(
-    clipRect: Rect?,
-    target: SKDrawTarget,
-) {
-    if (clipRect == null) {
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        return
-    }
-    // clipRect.top is the smaller-y (this library's Rect is normalized left<=right/top<=bottom),
-    // which in this y-up world is the visually *lower* edge -- matching glScissor's own
-    // bottom-left-origin y parameter directly, with no flip needed.
-    val lower = target.toPixels.apply(Vector2(clipRect.left, clipRect.top))
-    val upper = target.toPixels.apply(Vector2(clipRect.right, clipRect.bottom))
-    val x = target.viewportOffset.x + lower.x
-    val y = target.viewportOffset.y + lower.y
-    val width = upper.x - lower.x
-    val height = upper.y - lower.y
-    GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
-    GLES20.glScissor(x.toInt(), y.toInt(), width.toInt().coerceAtLeast(0), height.toInt().coerceAtLeast(0))
+internal fun transitionLayerCommand(layer: SKTransitionLayer): SKRenderCommand {
+    val (left, right) =
+        when (layer.split) {
+            SKTransitionSplit.Left -> -1f to 0f
+            SKTransitionSplit.Right -> 0f to 1f
+            else -> -1f to 1f
+        }
+    val (bottom, top) =
+        when (layer.split) {
+            SKTransitionSplit.Bottom -> -1f to 0f
+            SKTransitionSplit.Top -> 0f to 1f
+            else -> -1f to 1f
+        }
+
+    // The image's texture runs bottom to top, so `v`, which the renderer flips, runs top to bottom.
+    fun vertex(
+        x: Float,
+        y: Float,
+    ) = SKRenderVertex(Vector2(x, y), (x + 1f) / 2f, (1f - y) / 2f)
+    val corners = listOf(vertex(left, bottom), vertex(right, bottom), vertex(right, top), vertex(left, top))
+    val brightness = layer.brightness
+    return SKRenderCommand(
+        texture = null,
+        blendMode = SKBlendMode.Alpha,
+        vertices = listOf(corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]),
+        color = SKVertexColor(brightness, brightness, brightness, layer.alpha),
+    )
 }
 
 /**

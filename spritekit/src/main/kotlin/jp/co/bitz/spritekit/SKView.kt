@@ -588,6 +588,8 @@ public class SKView
          * clear when no scene is presented yet.
          */
         private fun renderFrame(): SKRenderStatistics {
+            // No transition is drawn: the images of the last one aren't needed.
+            sceneRenderer.releaseTransitionImages()
             val scene = currentScene
             return if (scene != null) {
                 sceneRenderer.draw(
@@ -609,7 +611,7 @@ public class SKView
         /**
          * Advances an in-progress [SKTransition] by [deltaTime] and draws it, or falls back to
          * [renderFrame] once it's finished (or none is active). See `SKTransitionLayers.kt` for
-         * the actual per-layer offset/alpha/clip math.
+         * what each effect draws.
          */
         @Suppress("ReturnCount") // two fall-backs to a plain frame, then the transition itself
         private fun renderTransitionFrame(deltaTime: Duration): SKRenderStatistics {
@@ -625,27 +627,17 @@ public class SKView
                 return renderFrame()
             }
             val progress = (transitionElapsed / transition.duration).toFloat()
-            var statistics = SKRenderStatistics.Zero
-            for (layer in transitionLayers(transition, progress, viewWidth, viewHeight)) {
-                val layerScene = if (layer.useToScene) toScene else fromScene
-                statistics +=
-                    sceneRenderer.draw(
-                        scene = layerScene,
-                        viewWidth = viewWidth,
-                        viewHeight = viewHeight,
-                        resourceRegistry = resourceRegistry,
-                        viewportOffset = layer.viewportOffset,
-                        viewportSize = layer.viewportSize,
-                        globalAlpha = layer.alpha,
-                        clearFirst = layer.clearFirst,
-                        clearColor = layer.clearColor,
-                        outerClip = splitClip(layer.split, layerScene),
-                        allowsTransparency = renderTransparently,
-                        pixelSize = 1f / density,
-                        showsPhysics = showsPhysics,
-                    )
-            }
-            return statistics
+            return sceneRenderer.drawTransition(
+                transitionFrame(transition, progress),
+                outgoing = fromScene,
+                incoming = toScene,
+                viewWidth = viewWidth,
+                viewHeight = viewHeight,
+                resourceRegistry = resourceRegistry,
+                allowsTransparency = renderTransparently,
+                pixelSize = 1f / density,
+                showsPhysics = showsPhysics,
+            )
         }
 
         /** Draws the statistics line over the frame, if any statistic is shown. */
@@ -660,35 +652,6 @@ public class SKView
                 viewHeight,
                 resourceRegistry,
             )
-        }
-
-        /**
-         * The rect the half named by [split] covers, in [scene]'s own reference space -- `null`
-         * for [SKTransitionSplit.None].
-         */
-        private fun splitClip(
-            split: SKTransitionSplit,
-            scene: SKScene,
-        ): Rect? {
-            if (split == SKTransitionSplit.None) return null
-            val projection =
-                computeSceneProjection(
-                    scene.size,
-                    scene.anchorPoint,
-                    scene.scaleMode,
-                    viewWidth,
-                    viewHeight,
-                    hasCamera = scene.camera != null,
-                )
-            val midX = (projection.left + projection.right) / 2f
-            val midY = (projection.bottom + projection.top) / 2f
-            return when (split) {
-                SKTransitionSplit.Left -> Rect(projection.left, projection.bottom, midX, projection.top)
-                SKTransitionSplit.Right -> Rect(midX, projection.bottom, projection.right, projection.top)
-                SKTransitionSplit.Bottom -> Rect(projection.left, projection.bottom, projection.right, midY)
-                SKTransitionSplit.Top -> Rect(projection.left, midY, projection.right, projection.top)
-                SKTransitionSplit.None -> null
-            }
         }
 
         private inner class SceneRenderer : Renderer {
@@ -734,7 +697,8 @@ public class SKView
                 val outgoing = transitionFromScene?.takeIf { transitionSpec != null && !isPaused && !it.isPaused }
                 val running = listOfNotNull(outgoing, scene?.takeIf { !isPaused && !it.isPaused })
                 for (runningScene in running) stepScene(runningScene, deltaTime)
-                renderStatistics(renderTransitionFrame(deltaTime))
+                // A paused view holds its transition where it is, as on Apple.
+                renderStatistics(renderTransitionFrame(if (isPaused) Duration.ZERO else deltaTime))
                 for (runningScene in running) runningScene.dispatchDidFinishUpdate()
             }
 
