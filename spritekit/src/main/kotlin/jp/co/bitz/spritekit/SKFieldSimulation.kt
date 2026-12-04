@@ -15,12 +15,23 @@ private const val MINIMUM_FIELD_DISTANCE = 1e-6f
 /** Below this `|strength × mass|` (2⁻¹⁵), a vortex field leaves a body alone, as Apple's does. */
 private const val VORTEX_CUTOFF = 1f / 32768f
 
-/** An enabled [SKFieldNode] and where it is in the scene: its position and its rotation. */
+/**
+ * An enabled [SKFieldNode] and where it is in [scene]: its position and its rotation. Without a
+ * [scene], its region is taken as unturned and unscaled around [position].
+ */
 internal class SKFieldPlacement(
     val field: SKFieldNode,
     val position: Vector2,
     val rotation: Float,
-)
+    val scene: SKNode? = null,
+) {
+    /** Whether [point], in the scene, is in the field's [SKFieldNode.region]. */
+    fun covers(point: Vector2): Boolean {
+        val region = field.region ?: return true
+        val local = if (scene == null) point - position else field.convertFrom(point, scene)
+        return region.contains(local)
+    }
+}
 
 /**
  * What a field acts on: a physics body, a particle (as a body of 1 kg with a charge of 1), or the
@@ -49,20 +60,45 @@ private fun collectFieldNodes(
 }
 
 /**
- * Every enabled [SKFieldNode] in [scene] and where it is -- shared by [applyFieldForces],
- * [SKPhysicsWorld.sampleFields] and [SKEmitterNode]'s own particle forces.
+ * Every enabled [SKFieldNode] in [scene] and where it is, in the order they joined the scene --
+ * shared by [applyFieldForces], [SKPhysicsWorld.sampleFields] and [SKEmitterNode]'s own particle
+ * forces.
  */
 internal fun enabledFieldNodes(scene: SKScene): List<SKFieldPlacement> =
-    collectFieldNodes(scene).filter { it.isEnabled }.map { field ->
+    collectFieldNodes(scene).filter { it.isEnabled }.sortedBy { joinOrder(it, scene) }.map { field ->
         val origin = field.convertTo(Vector2.Zero, scene)
         val axis = field.convertTo(Vector2(1f, 0f), scene) - origin
-        SKFieldPlacement(field, origin, atan2(axis.y, axis.x))
+        SKFieldPlacement(field, origin, atan2(axis.y, axis.x), scene)
     }
+
+/**
+ * When [node] joined [scene]: the latest [SKNode.attachOrder] on its way up, since the last link
+ * made is the one that brought it in.
+ */
+private fun joinOrder(
+    node: SKNode,
+    scene: SKScene,
+): Long = generateSequence(node) { it.parent }.takeWhile { it !== scene }.maxOf { it.attachOrder }
 
 internal fun fieldAffects(
     field: SKFieldNode,
     fieldBitMask: Int,
 ): Boolean = (field.categoryBitMask and fieldBitMask) != 0
+
+/**
+ * The fields of [fields] that act on something at [position] in the scene with [fieldBitMask]:
+ * the ones whose category and region take it in, or, if any of those is exclusive, only the first
+ * such exclusive one, as on Apple.
+ */
+internal fun fieldsActingAt(
+    fields: List<SKFieldPlacement>,
+    position: Vector2,
+    fieldBitMask: Int,
+): List<SKFieldPlacement> {
+    val acting = fields.filter { fieldAffects(it.field, fieldBitMask) && it.covers(position) }
+    val exclusive = acting.firstOrNull { it.field.isExclusive } ?: return acting
+    return listOf(exclusive)
+}
 
 /**
  * Applies every enabled [SKFieldNode] in [scene] to every matching body in [bodies]' velocity for
@@ -80,18 +116,21 @@ internal fun applyFieldForces(
     if (fields.isEmpty()) return
 
     val time = scene.physicsWorld.simulatedTime
-    val (velocityFields, forceFields) = fields.partition { it.field.kind == SKFieldKind.Velocity }
     for (entry in bodies) {
         val body = entry.body
         if (!body.isDynamic || body.mass <= 0f) continue
         val subject = SKFieldSubject(entry.node.convertTo(Vector2.Zero, scene), body.velocity, body.mass, body.charge)
+        val (velocityFields, forceFields) =
+            fieldsActingAt(
+                fields,
+                subject.position,
+                body.fieldBitMask,
+            ).partition { it.field.kind == SKFieldKind.Velocity }
         for (placement in forceFields) {
-            if (!fieldAffects(placement.field, body.fieldBitMask)) continue
             val force = fieldForce(placement, subject, time)
             body.velocity += force * (POINTS_PER_METER / body.mass * dt)
         }
         for (placement in velocityFields) {
-            if (!fieldAffects(placement.field, body.fieldBitMask)) continue
             body.velocity = fieldOverrideVelocity(placement.field)
         }
     }

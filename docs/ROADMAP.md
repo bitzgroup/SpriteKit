@@ -225,7 +225,8 @@ built on. See `docs/ARCHITECTURE.md` for the full design.*
       to avoid the same Kotlin-overload-resolution collision `SKNode.convertTo`/`convertFrom` hit)
 - [x] `SKRegion` — not implemented; every constraint Apple documents as taking one
       (`SKConstraint.positionX(_:y:)` and friends) actually takes an `SKRange`, so there was
-      nothing in this phase's scope that needed it — see `docs/API_COMPATIBILITY.md`
+      nothing in this phase's scope that needed it. It has been implemented since, for
+      `SKFieldNode.region` (see `docs/PARITY_GAP_PLAN.md` P5)
 - [x] Pure Kotlin, no OpenGL/Android dependency — fully unit-tested (27 new tests: constraint
       math, `SKCameraNode.containsNode`, `Rect.intersection`, and crop-node clip-rect
       propagation/nesting)
@@ -320,7 +321,8 @@ algorithms (steering, noise, Gaussian sampling).
       step (matching Apple's documented "sets velocity, not acceleration" behavior), applied after
       the force-based fields so it wins when both affect the same body. `region` isn't implemented
       (every field is unbounded, as if `region` were `null` — this port has no `SKRegion`, the same
-      gap Phase 6 documented for `SKConstraint`) and `isExclusive` is stored but not enforced. 8 new
+      gap Phase 6 documented for `SKConstraint`) and `isExclusive` is stored but not enforced (both
+      implemented since; see `docs/PARITY_GAP_PLAN.md` P5). 8 new
       tests: each field kind's core behavior, `isEnabled`/bitmask gating, and non-dynamic bodies
       being unaffected
 

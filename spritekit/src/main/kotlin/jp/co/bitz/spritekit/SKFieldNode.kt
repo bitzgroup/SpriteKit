@@ -15,9 +15,8 @@ package jp.co.bitz.spritekit
  *
  * Every kind of Apple's is implemented except the texture-driven velocity field
  * (`velocityField(with:)`). [noiseField] and [turbulenceField] use this port's own noise, not
- * Apple's. Apple's `region` property isn't implemented — every field is always unbounded (as if
- * `region` were `null`), since this port has no `SKRegion` implementation, the same limitation
- * `SKConstraint` has. [isExclusive] is stored but not enforced. See `docs/API_COMPATIBILITY.md`.
+ * Apple's. [region] limits a field to part of the scene, and [isExclusive] lets one field shut the
+ * others out. See `docs/API_COMPATIBILITY.md`.
  */
 public class SKFieldNode private constructor(
     internal val kind: SKFieldKind,
@@ -63,10 +62,21 @@ public class SKFieldNode private constructor(
     public var isEnabled: Boolean = true
 
     /**
-     * When `true`, only this field (and other currently-exclusive fields) should affect bodies in
-     * its region, suppressing all non-exclusive fields there. Accepted for API parity but not
-     * enforced — every enabled, bitmask-matching field affects a body regardless of this flag; see
-     * `docs/API_COMPATIBILITY.md`.
+     * The area, in this node's coordinates (its scale and rotation included), where this field
+     * acts: a body or particle feels it only while its position is in the region. `null`, the
+     * default, acts everywhere, as on Apple. See [SKRegion].
+     *
+     * @since 0.5.0
+     */
+    public var region: SKRegion? = null
+
+    /**
+     * When `true`, a body or particle this field acts on feels no other field, as on Apple
+     * (recorded on iOS/tvOS simulators, since 0.5.0). The field shuts the others out only where
+     * it acts — inside its [region], on bodies its [categoryBitMask] matches, and while it
+     * [isEnabled] — whatever its [strength], `0` included. When several exclusive fields act on
+     * the same body, only the one that joined the scene first does: added earliest, by itself or
+     * with an ancestor, whatever its place among its siblings. Defaults to `false`.
      */
     public var isExclusive: Boolean = false
 
@@ -91,6 +101,7 @@ public class SKFieldNode private constructor(
         target.minimumRadius = minimumRadius
         target.isEnabled = isEnabled
         target.isExclusive = isExclusive
+        target.region = region
         target.categoryBitMask = categoryBitMask
         target.direction = direction
         target.smoothness = smoothness

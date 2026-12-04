@@ -550,9 +550,8 @@ categories recur throughout and are called out once here rather than per item:
 - **`SKRange.atLeast`/`atMost`** replace Apple's overloaded `SKRange(lowerLimit:)`/
   `SKRange(upperLimit:)` initializers — the same Kotlin-overload-resolution collision (and rename
   pattern) as `SKNode.convertTo`/`convertFrom`.
-- **`SKRegion` isn't implemented.** Every constraint Apple documents as taking one
-  (`SKConstraint.positionX(_:y:)` and its siblings) actually takes an `SKRange`; nothing in this
-  port's constraint API needed a region.
+- **`SKConstraint` takes no `SKRegion`.** Every constraint Apple documents as taking one
+  (`SKConstraint.positionX(_:y:)` and its siblings) actually takes an `SKRange`.
 - **`SKConstraint.distance(_:to:in:)`/`orient(to:in:offset:)`** take the node as `node`, since
   `in` is a Kotlin keyword.
 - **`SKConstraint.referenceNode`** matches Apple's (since 0.5.0; verified on iOS/tvOS simulators)
@@ -727,10 +726,26 @@ categories recur throughout and are called out once here rather than per item:
   vector. Apple's measures every field from the scene's origin until the world has first stepped
   with a body in it (its fields only take their places then); this one always measures from where
   each field is.
-- **`SKFieldNode.region` isn't implemented** — every field is always unbounded, as if `region`
-  were `null`, since this port has no `SKRegion` implementation (the same gap
-  `SKConstraint` has). **`isExclusive`** is stored but not enforced — every enabled, bitmask
-  matching field affects a body regardless of whether another exclusive field also does.
+- **`SKRegion`** (since 0.5.0) contains the same points as Apple's (recorded on iOS/tvOS
+  simulators): a circle contains its edge, and a radius of `0` or less contains every point; a
+  rectangle is centered on the origin and leaves out its edges; a path's region is the inside of
+  its outline by the even-odd rule, edges included, every subpath taken as closed (curves are
+  followed to within a quarter of a point). `SKRegion()` is empty. The combining methods drop
+  Apple's argument labels — `byUnion(region)`, `byDifference(region)`, `byIntersection(region)` —
+  and `byDifference` takes its argument away from the receiver, as Apple's does despite its
+  `from:` label. Regions are immutable, so there's no `copy`. Apple's `path` property isn't
+  provided: reading it crashes on the simulators, so what it returns couldn't be recorded.
+- **`SKFieldNode.region`** (since 0.5.0) limits a field as Apple's does: a body (or particle)
+  feels the field only while its position — its center, whatever its size — is in the region, in
+  the field node's coordinates, its scale and rotation included. `null`, the default, acts
+  everywhere.
+- **`SKFieldNode.isExclusive`** (since 0.5.0) works as on Apple: a body an exclusive field acts on
+  feels no other field. A field shuts the others out only where it acts — inside its region, on
+  bodies its `categoryBitMask` matches, while enabled — whatever its `strength`, `0` included.
+  When several exclusive fields act on a body, the one that joined the scene first wins: added
+  earliest, by itself or with an ancestor, whatever its place among its siblings or its
+  `zPosition`. `sampleFields(at:)` and particles follow the same rules; for particles that hasn't
+  been recorded on Apple.
 - **Gravity fields use Apple's units and falloff** (since 0.5.0, recorded on iOS/tvOS simulators):
   a `radialGravityField` or `linearGravityField` accelerates at `strength` meters per second
   squared (150 points/s², the same units as `SKPhysicsWorld.gravity`) divided by the distance from
