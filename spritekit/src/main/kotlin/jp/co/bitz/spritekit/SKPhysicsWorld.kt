@@ -24,11 +24,11 @@ public class SKPhysicsWorld {
     public var contactDelegate: SKPhysicsContactDelegate? = null
 
     /**
-     * The body pairs currently touching (per [SKPhysicsBody.contactTestBitMask]), each keyed by
-     * its most recent contact manifold -- lets the simulation report `didEnd` with the last known
-     * contact point/normal even on the frame the bodies actually separate.
+     * The body pairs currently touching (per [SKPhysicsBody.contactTestBitMask]), each with its
+     * most recent contact -- lets the simulation report `didEnd` with the last known contact
+     * point, normal and impulse even on the frame the bodies actually separate.
      */
-    internal val activeContacts: MutableMap<Pair<SKPhysicsBody, SKPhysicsBody>, SKContactManifold> = mutableMapOf()
+    internal val activeContacts: MutableMap<Pair<SKPhysicsBody, SKPhysicsBody>, SKPhysicsContact> = mutableMapOf()
 
     private val mutableJoints = mutableListOf<SKPhysicsJoint>()
 
