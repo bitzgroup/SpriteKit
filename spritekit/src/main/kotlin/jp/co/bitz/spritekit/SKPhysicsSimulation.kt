@@ -2,9 +2,7 @@ package jp.co.bitz.spritekit
 
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.sign
-import kotlin.math.sin
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
 
@@ -73,21 +71,21 @@ private fun step(
         entry.body.wake()
         integrateForces(entry.body, world.gravity, dt)
     }
-    applyJointForces(world.joints, nodeByBody, scene, dt)
     applyFieldForces(scene, bodies, dt)
 
     val shapes = bodies.associateWith { worldShape(it.node, scene, it.body.shape) }
-    val observations = findContactObservations(bodies, shapes)
+    val observations = findContactObservations(bodies, shapes, jointedPairs(world.joints))
     recordContactedBodies(bodies, observations)
 
     val resolved = observations.associateWith { toResolvedContacts(it, scene) }
     val physicalContacts = resolved.values.flatMap { contacts -> contacts.filterNotNull() }
+    val joints = prepareJoints(world.joints, nodeByBody, scene, dt)
     repeat(VELOCITY_ITERATIONS) {
+        joints.forEach(SKJointSolver::solveVelocity)
         physicalContacts.forEach(::resolveVelocity)
-        resolveJointVelocities(world.joints, nodeByBody, scene)
     }
+    joints.forEach(SKJointSolver::recordReaction)
     physicalContacts.forEach(::correctPosition)
-    correctJointPositions(world.joints, nodeByBody, scene)
 
     reportContacts(world, observations) { observation ->
         val contacts = resolved.getValue(observation)
@@ -95,6 +93,7 @@ private fun step(
     }
 
     for (entry in bodies) integrateVelocity(entry.node, entry.body, dt)
+    solveJointPositions(joints)
     world.simulatedTime += dt
 }
 
@@ -160,20 +159,28 @@ private fun integrateVelocity(
     if (abs(body.angularVelocity * dt) > MAX_ROTATION_PER_STEP) {
         body.angularVelocity = sign(body.angularVelocity) * MAX_ROTATION_PER_STEP / dt
     }
+    moveBody(node, body, body.velocity * dt, body.angularVelocity * dt)
+}
+
+/**
+ * Moves [body]'s center of mass by [translation] and turns the body by [rotation] about it,
+ * through [node]'s position and rotation. A [SKPhysicsBody.pinned] body doesn't move and one that
+ * doesn't [SKPhysicsBody.allowsRotation] doesn't turn.
+ */
+internal fun moveBody(
+    node: SKNode,
+    body: SKPhysicsBody,
+    translation: Vector2,
+    rotation: Float,
+) {
     val oldRotation = node.zRotation
-    if (!body.pinned) node.position += body.velocity * dt
-    if (body.allowsRotation) node.zRotation += body.angularVelocity * dt
+    if (!body.pinned) node.position += translation
+    if (body.allowsRotation) node.zRotation += rotation
     val center = body.centerOfMass
     if (!body.pinned && center != Vector2.Zero && node.zRotation != oldRotation) {
         val scaled = unscaled(Vector2(center.x * node.xScale, center.y * node.yScale), body.attachedScale)
         node.position += scaled.rotated(oldRotation) - scaled.rotated(node.zRotation)
     }
-}
-
-private fun Vector2.rotated(angle: Float): Vector2 {
-    val c = cos(angle)
-    val s = sin(angle)
-    return Vector2(x * c - y * s, x * s + y * c)
 }
 
 /**
@@ -204,19 +211,27 @@ private data class SKContactObservation(
  * counts, see `docs/API_COMPATIBILITY.md`. Independent of [shouldCollide]/[shouldNotifyContact]:
  * those bitmask tests are applied downstream by [toResolvedContact]/[reportContacts]
  * respectively, since Apple's `collisionBitMask` and `contactTestBitMask` are independent knobs.
+ * Two bodies a joint connects ([jointed]) never touch, as on Apple (recorded on iOS/tvOS
+ * simulators): they neither collide nor report contact.
  */
 private fun findContactObservations(
     bodies: List<SKPhysicsEntry>,
     shapes: Map<SKPhysicsEntry, SKWorldShape>,
+    jointed: Set<Pair<SKPhysicsBody, SKPhysicsBody>>,
 ): List<SKContactObservation> {
     val observations = mutableListOf<SKContactObservation>()
     for (i in bodies.indices) {
         for (j in i + 1 until bodies.size) {
+            if (bodies[i].body to bodies[j].body in jointed) continue
             observeContact(bodies[i], bodies[j], shapes)?.let { observations += it }
         }
     }
     return observations
 }
+
+/** Every pair of bodies one of [joints] connects, in both orders. */
+private fun jointedPairs(joints: List<SKPhysicsJoint>): Set<Pair<SKPhysicsBody, SKPhysicsBody>> =
+    joints.flatMapTo(HashSet()) { listOf(it.bodyA to it.bodyB, it.bodyB to it.bodyA) }
 
 // Early returns cover the "no contact this step" cases (broad phase, then narrow phase).
 @Suppress("ReturnCount")

@@ -243,7 +243,8 @@ private fun falloffScale(
     return 1f / meters.pow(field.falloff)
 }
 
-private fun Vector2.rotated(angle: Float): Vector2 {
+/** This vector turned counterclockwise by [angle] radians. */
+internal fun Vector2.rotated(angle: Float): Vector2 {
     if (angle == 0f) return this
     val c = cos(angle)
     val s = sin(angle)
