@@ -678,20 +678,27 @@ categories recur throughout and are called out once here rather than per item:
 - **A joint's anchor points are fixed to its bodies when it's added to the world**, as on Apple,
   provided both bodies' nodes are already in the scene (since 0.4.0, through `SKPhysicsBody.node`).
   A joint added before that is bound on the first simulation step that finds both in the scene.
-- **`SKPhysicsJointSpring` is a classic soft spring**: it oscillates at `frequency` hertz with
-  `damping` as its damping ratio, whatever the bodies' masses. Apple doesn't document its formula.
-- **The joint solver is linear-only**: joints correct relative *position*/*velocity* to satisfy
-  their constraint but don't exchange torque, so a joint alone never turns a body (collisions,
-  forces and impulses do).
-  `SKPhysicsJointFixed` is the one exception — it kinematically re-syncs `bodyB`'s rotation to
-  `bodyA`'s each step (a direct rotation overwrite, not a torque-based coupling).
-- **`SKPhysicsJointPin`'s `shouldEnableLimits`/`lowerAngleLimit`/`upperAngleLimit`/
-  `frictionTorque`** are stored for API parity but not enforced — the solver doesn't model
-  relative rotation between a pin's two bodies at all.
-- **`SKPhysicsJointSliding`'s `axis`** is fixed in world space for the joint's lifetime; it
-  doesn't rotate along with either body (Apple's own axis-rotation behavior isn't documented).
-- **`SKPhysicsJoint.reactionForce`/`reactionTorque`** (read-only, post-simulation) aren't
-  implemented.
+- **Joints move and turn their bodies as Apple's do** (since 0.5.0), recorded on iOS/tvOS
+  simulators: they are solved as Box2D 2.3's are, so a box pinned at one end swings like a
+  pendulum, a joint pulling a body off its center of mass turns it, `SKPhysicsJointFixed` welds,
+  and `SKPhysicsJointSliding` keeps its bodies from turning relative to each other, its `axis`
+  turning with `bodyA`. `SKPhysicsJointSpring` is Box2D's soft distance joint, oscillating at
+  `frequency` hertz with `damping` as its damping ratio, whatever the bodies' masses;
+  `SKPhysicsJointLimit` is its rope joint, whose `maxLength` starts as the anchors' distance when
+  the joint is made. Two bodies a joint connects neither collide nor report contact.
+- **Joint limits** (since 0.5.0) are measured from the bodies' placement when the joint is added:
+  `SKPhysicsJointPin`'s `lowerAngleLimit`/`upperAngleLimit` from their relative rotation then, and
+  `SKPhysicsJointSliding`'s `lowerDistanceLimit`/`upperDistanceLimit` from where `bodyB` was. A
+  body is stopped the step after it passes a limit; one turned more than 2° or slid more than 0.675
+  points past it (Box2D allows 0.005 meters, Apple 0.0045) is moved back to that, over a few steps
+  for a pin. `SKPhysicsJointPin.frictionTorque` is the most torque, in newton-meters, a motor
+  applies to turn the bodies relative to each other at `rotationSpeed` radians per second — so it
+  slows a swing at the default speed of `0`.
+- **`SKPhysicsJoint.reactionForce`/`reactionTorque`** (since 0.5.0) are the impulses the joint gave
+  `bodyB` in the simulation's last 1/120-second step, in kilograms times meters per second and
+  kilograms times square meters per second — not forces, despite their names: a pin holding up a
+  weight of `m` kilograms reports `m × 9.8 / 120`. A pin's `reactionTorque` counts only its limits,
+  not its `frictionTorque`; a spring's and a limit joint's are `0`.
 - **`SKFieldNode` is one concrete class configured by factory functions**
   (`radialGravityField`, `linearGravityField`, `dragField`, `velocityField`, `springField`,
   `electricField`, `magneticField`, `vortexField`, `noiseField`, `turbulenceField`,

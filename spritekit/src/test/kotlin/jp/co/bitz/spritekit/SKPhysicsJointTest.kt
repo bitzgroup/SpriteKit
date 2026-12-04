@@ -59,22 +59,26 @@ class SKPhysicsJointTest {
     }
 
     @Test
-    fun `a fixed joint keeps a second body's rotation locked to the first's`() {
+    fun `a fixed joint turns a second body along with the first`() {
         val scene = SKScene(size = Vector2(100f, 100f))
         scene.physicsWorld.gravity = Vector2.Zero
 
-        val nodeA = SKNode().apply { physicsBody = nonCollidingBody(isDynamic = false) }
+        val nodeA = SKNode().apply { physicsBody = nonCollidingBody().apply { angularDamping = 0f } }
         scene.addChild(nodeA)
-        val nodeB = SKNode().apply { physicsBody = nonCollidingBody() }
+        val nodeB =
+            SKNode().apply {
+                position = Vector2(5f, 0f)
+                zRotation = 0.5f
+                physicsBody = nonCollidingBody().apply { angularDamping = 0f }
+            }
         scene.addChild(nodeB)
 
         scene.physicsWorld.add(SKPhysicsJointFixed(nodeA.physicsBody!!, nodeB.physicsBody!!, Vector2.Zero))
-        simulatePhysics(scene, (1.0 / 60.0).seconds) // binds the joint's initial (zero) relative rotation
+        nodeA.physicsBody!!.angularVelocity = 1f
+        repeat(30) { simulatePhysics(scene, (1.0 / 60.0).seconds) }
 
-        nodeA.zRotation = 1f // simulate an external influence rotating nodeA
-        simulatePhysics(scene, (1.0 / 60.0).seconds)
-
-        assertEquals(nodeA.zRotation, nodeB.zRotation)
+        assertTrue(nodeA.zRotation > 0.01f, "expected the pair to turn, was ${nodeA.zRotation}")
+        assertEquals(nodeA.zRotation + 0.5f, nodeB.zRotation)
     }
 
     @Test

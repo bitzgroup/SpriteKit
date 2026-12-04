@@ -304,8 +304,9 @@ algorithms (steering, noise, Gaussian sampling).
       gravity's continuously-growing velocity error and drifted. `SKPhysicsJointFixed` additionally
       re-syncs relative rotation kinematically each step (not via torque). `SKPhysicsJointPin`'s
       angle-limit properties, `SKPhysicsJointSliding`'s axis (fixed in world space, doesn't rotate
-      with either body), and `reactionForce`/`reactionTorque` are simplified/deferred — see
-      `docs/API_COMPATIBILITY.md`. 9 new tests, one per joint kind's core behavior plus world
+      with either body), and `reactionForce`/`reactionTorque` are simplified/deferred (all
+      implemented since, by a joint solver that turns the bodies; see `docs/PARITY_GAP_PLAN.md`
+      P5) — see `docs/API_COMPATIBILITY.md`. 9 new tests, one per joint kind's core behavior plus world
       joint-list management and a defensive "referenced body left the scene" case
 - [x] **7d** — `SKFieldNode`, subset: radial gravity, linear gravity, drag, velocity (noise,
       turbulence, electric, magnetic, spring, vortex, and checkerboard-texture fields deferred —
