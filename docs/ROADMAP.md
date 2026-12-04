@@ -602,8 +602,8 @@ full parity; see `docs/ARCHITECTURE.md`.
 - `SKWarpGeometry` — mesh warp rendering
 - `SKFieldNode`'s noise/turbulence/electric/magnetic/spring/vortex fields and texture-based
   (checkerboard) velocity fields — only the radial gravity/linear gravity/drag/velocity subset was
-  implemented at the time (Phase 7d); every kind but the texture-based velocity field has been
-  implemented since (see `docs/PARITY_GAP_PLAN.md` P5)
+  implemented at the time (Phase 7d); every kind has been implemented since (see
+  `docs/PARITY_GAP_PLAN.md` P5)
 - `SKUniform`'s `vector_float3`/`vector_float4`/matrix value types and `SKAttribute`'s matching
   types (only `float`/`vector_float2`, plus `texture` uniforms, are ported — no SIMD types, see
   `docs/API_COMPATIBILITY.md`)

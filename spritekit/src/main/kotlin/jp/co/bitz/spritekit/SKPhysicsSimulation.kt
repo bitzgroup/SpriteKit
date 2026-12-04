@@ -67,11 +67,12 @@ private fun step(
     dt: Float,
 ) {
     val world = scene.physicsWorld
+    val startVelocities = bodies.associate { it.body to it.body.velocity }
     for (entry in bodies) {
         entry.body.wake()
         integrateForces(entry.body, world.gravity, dt)
     }
-    applyFieldForces(scene, bodies, dt)
+    applyFieldForces(scene, bodies, dt, startVelocities::getValue)
 
     val shapes = bodies.associateWith { worldShape(it.node, scene, it.body.shape) }
     val observations = findContactObservations(bodies, shapes, jointedPairs(world.joints))

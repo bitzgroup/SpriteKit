@@ -703,8 +703,8 @@ categories recur throughout and are called out once here rather than per item:
   (`radialGravityField`, `linearGravityField`, `dragField`, `velocityField`, `springField`,
   `electricField`, `magneticField`, `vortexField`, `noiseField`, `turbulenceField`,
   `customField`), matching Apple's own shape here — unlike `SKPhysicsJoint`, which really is a
-  family of separate subclasses. The texture-driven velocity field (`velocityField(with:)`) isn't
-  implemented. A custom field's evaluator is the `SKFieldForceEvaluator` function type, taking and
+  family of separate subclasses. Apple's `velocityField(with:)` is `velocityField(texture)`. A
+  custom field's evaluator is the `SKFieldForceEvaluator` function type, taking and
   returning 2D vectors where Apple's use `vector_float3`.
 - **The field kinds beyond gravity, drag and velocity act as Apple's do** (since 0.5.0, recorded on
   iOS/tvOS simulators). Every field works in meters (150 points): its force is in newtons, a body
@@ -807,6 +807,22 @@ categories recur throughout and are called out once here rather than per item:
   each, whatever its `strength`, `falloff`, rotation or scale, as Apple's is (since 0.5.0, recorded
   on iOS/tvOS simulators; before that it was the vector times `strength`, in points per second).
   Particles take the same velocity.
+- **`velocityField(texture)`** (since 0.5.0) acts as Apple's `velocityField(with:)` does (recorded
+  on iOS/tvOS simulators), which isn't what Apple's documentation suggests: the texture is a
+  lookup table indexed by the body's own velocity, not a map of the scene. With the body's
+  velocity `v` at the start of the step, in meters per second and turned by the field's rotation,
+  the texel read is column `width / 2 + v.x × width` and row `height / 2 + v.y × height` counted
+  from the top, each truncated towards zero (`width / 2` and `height / 2` in whole pixels); a
+  sub-texture reads only its own pixels. A texel's red and green bytes `c` stand for
+  `(c − 127) / 127` meters per second, times its alpha over 255, and blue is ignored. The body's
+  velocity is set to that times `(strength × √|xScale × yScale| / d^falloff)²`, `d` measured as
+  for the other fields, so strength, scale and falloff all count squared, and gravity isn't added
+  to it. A velocity that reads outside the texture stops the body, so a body the field sends
+  faster than the texture reaches is stopped on the next step. As on Apple, `texture` reads back
+  `null` on a velocity field, setting it on a vector velocity field makes the field read the
+  texture, a texture field whose texture is taken away (or a copy of one) sets no velocity, and
+  its `direction` is `Float.MAX_VALUE` on both axes. Particles read the texture the same way;
+  that hasn't been recorded on Apple.
 
 ## Particles (`SKEmitterNode`, `SKKeyframeSequence`)
 
