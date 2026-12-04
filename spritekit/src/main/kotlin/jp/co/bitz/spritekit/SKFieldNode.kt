@@ -11,7 +11,8 @@ package jp.co.bitz.spritekit
  *
  * Fields work in meters (150 points), as Apple's do: a field's force is in newtons, and a body
  * accelerates by it divided by its mass. Distances are measured from the field node, in meters,
- * never less than [minimumRadius].
+ * never less than [minimumRadius]. A field node's scale, its parents' included, acts as on Apple:
+ * it makes the field `√|xScale × yScale|` times stronger and divides the distances it measures.
  *
  * Every kind of Apple's is implemented except the texture-driven velocity field
  * (`velocityField(with:)`). [noiseField] and [turbulenceField] use this port's own noise, not
@@ -26,7 +27,8 @@ public class SKFieldNode private constructor(
      * Scales this field's effect. Negative values reverse it (e.g. a repelling
      * [radialGravityField]). Defaults to `1`. For the gravity fields, `1` accelerates at one meter
      * per second squared — 150 points per second squared, the same units as
-     * [SKPhysicsWorld.gravity] — before [falloff] applies.
+     * [SKPhysicsWorld.gravity] — before [falloff] applies. [velocityField] ignores it, as Apple's
+     * does.
      */
     public var strength: Float = 1f
 
@@ -86,7 +88,7 @@ public class SKFieldNode private constructor(
     /**
      * The acceleration [linearGravityField] applies (in meters per second squared, multiplied by
      * [strength] and *not* normalized, as on Apple — turned with this node's rotation in the
-     * scene, its parents' included) or the target velocity [velocityField] drives bodies towards.
+     * scene, its parents' included) or the velocity [velocityField] sets, in meters per second.
      * Unused by the other kinds.
      */
     public var direction: Vector2 = Vector2.Zero
@@ -132,8 +134,9 @@ public class SKFieldNode private constructor(
         public fun dragField(): SKFieldNode = SKFieldNode(SKFieldKind.Drag)
 
         /**
-         * A field that drives every affected body's velocity directly towards `vector *
-         * strength`, rather than applying a force.
+         * A field that sets every affected body's velocity to [vector], in meters per second
+         * (150 points per second each), rather than applying a force. As on Apple, its
+         * [strength], [falloff], rotation and scale change nothing.
          */
         public fun velocityField(vector: Vector2): SKFieldNode =
             SKFieldNode(SKFieldKind.Velocity).apply { direction = vector }

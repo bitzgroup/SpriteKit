@@ -725,12 +725,21 @@ categories recur throughout and are called out once here rather than per item:
     from Apple's. `smoothness` and `animationSpeed` are stored as given, not clamped, as on Apple.
   - `customField`'s evaluator is given the body's position from the field node and its velocity in
     meters, both turned by the field node's rotation (not undone: a field turned a quarter turn
-    counterclockwise sees a body to its right as above it) with its scale left out, and the body's
-    mass and charge. Its last argument, which Apple documents as the time step, is how long the
+    counterclockwise sees a body to its right as above it), the position then divided by the field's
+    scale, and the body's mass and charge. Its last argument, which Apple documents as the time step, is how long the
     world has simulated with bodies in it, as Apple's is. The force it returns is in newtons along
     the scene's axes.
   - A `linearGravityField`'s vector turns with the field node's rotation in the scene, its parents'
     included (since 0.5.0; before that it was used unturned).
+  - **A field node's scale changes its field as on Apple's** (since 0.5.0, recorded on iOS/tvOS
+    simulators; before that it was ignored). With `xScale`/`yScale` its own times its parents', a
+    field is `√|xScale × yScale|` times stronger, and the offset it measures `d` and its direction
+    from is the body's divided by the scale: along the scene's axes for radial, spring, electric,
+    magnetic, vortex and drag fields, whatever the field's rotation; after turning it by the
+    rotation for noise, turbulence and custom fields, which are sampled there. So a uniform scale
+    of 2 makes a radial field eight times stronger at the same point and leaves a spring unchanged,
+    and a mirrored field pulls a body the mirrored way. A linear field's vector isn't scaled, and
+    a custom field's force isn't multiplied. `minimumRadius` is compared with the scaled distance.
   - `SKEmitterNode` particles feel each of these kinds as a body of 1 kg with a charge of 1 would;
     that hasn't been recorded on Apple.
 - **`SKPhysicsWorld.sampleFields(at:)`** sums the forces, in newtons, of every enabled field with a
@@ -794,7 +803,10 @@ categories recur throughout and are called out once here rather than per item:
 - **`velocityField` directly overrides a body's velocity** each step (matching Apple's documented
   "applies a velocity, not an acceleration" behavior) rather than integrating a force, and is
   applied after every force-based field for that step, so it wins whenever both affect the same
-  body in the same frame.
+  body in the same frame. The velocity is its vector in meters per second, 150 points per second
+  each, whatever its `strength`, `falloff`, rotation or scale, as Apple's is (since 0.5.0, recorded
+  on iOS/tvOS simulators; before that it was the vector times `strength`, in points per second).
+  Particles take the same velocity.
 
 ## Particles (`SKEmitterNode`, `SKKeyframeSequence`)
 

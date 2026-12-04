@@ -5,6 +5,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Floor for a field's effective distance in [falloffScale], avoiding a literal division by zero at
@@ -16,15 +17,27 @@ private const val MINIMUM_FIELD_DISTANCE = 1e-6f
 private const val VORTEX_CUTOFF = 1f / 32768f
 
 /**
- * An enabled [SKFieldNode] and where it is in [scene]: its position and its rotation. Without a
- * [scene], its region is taken as unturned and unscaled around [position].
+ * An enabled [SKFieldNode] and where it is in [scene]: its position, its rotation and its
+ * [scale] (its own `xScale`/`yScale` times its parents'). Without a [scene], its region is taken
+ * as unturned and unscaled around [position].
  */
 internal class SKFieldPlacement(
     val field: SKFieldNode,
     val position: Vector2,
     val rotation: Float,
     val scene: SKNode? = null,
+    val scale: Vector2 = Vector2(1f, 1f),
 ) {
+    /** How much the field's [scale] multiplies its strength: `√|xScale × yScale|`, as on Apple. */
+    val strengthScale: Float get() = sqrt(abs(scale.x * scale.y))
+
+    /**
+     * [offset], in scene axes, divided by the field's [scale] along each axis -- `0` along an axis
+     * scaled to nothing, where the field is too ([strengthScale] is `0`).
+     */
+    fun unscaled(offset: Vector2): Vector2 =
+        Vector2(if (scale.x == 0f) 0f else offset.x / scale.x, if (scale.y == 0f) 0f else offset.y / scale.y)
+
     /** Whether [point], in the scene, is in the field's [SKFieldNode.region]. */
     fun covers(point: Vector2): Boolean {
         val region = field.region ?: return true
@@ -68,8 +81,17 @@ internal fun enabledFieldNodes(scene: SKScene): List<SKFieldPlacement> =
     collectFieldNodes(scene).filter { it.isEnabled }.sortedBy { joinOrder(it, scene) }.map { field ->
         val origin = field.convertTo(Vector2.Zero, scene)
         val axis = field.convertTo(Vector2(1f, 0f), scene) - origin
-        SKFieldPlacement(field, origin, atan2(axis.y, axis.x), scene)
+        SKFieldPlacement(field, origin, atan2(axis.y, axis.x), scene, accumulatedScale(field, scene))
     }
+
+/** [node]'s `xScale`/`yScale` times every ancestor's below [scene]. */
+private fun accumulatedScale(
+    node: SKNode,
+    scene: SKScene,
+): Vector2 =
+    generateSequence(node) { it.parent }
+        .takeWhile { it !== scene }
+        .fold(Vector2(1f, 1f)) { scale, ancestor -> Vector2(scale.x * ancestor.xScale, scale.y * ancestor.yScale) }
 
 /**
  * When [node] joined [scene]: the latest [SKNode.attachOrder] on its way up, since the last link
@@ -140,6 +162,11 @@ internal fun applyFieldForces(
  * The force, in newtons, [placement]'s field puts on [subject], as Apple's fields do (recorded on
  * iOS/tvOS simulators); [time] is how long the world has simulated. Velocity fields, which set a
  * velocity instead, put none.
+ *
+ * The field's scale makes it `√|xScale × yScale|` times stronger, and the distance and direction
+ * it acts on are [subject]'s offset divided by the scale: along the scene's axes for the kinds
+ * that act along that offset, after turning it by the field's rotation for noise, turbulence and
+ * custom fields. A custom field's own force isn't scaled.
  */
 internal fun fieldForce(
     placement: SKFieldPlacement,
@@ -147,11 +174,14 @@ internal fun fieldForce(
     time: Double,
 ): Vector2 {
     val field = placement.field
-    val offset = (subject.position - placement.position) * (1f / POINTS_PER_METER)
+    val sceneOffset = (subject.position - placement.position) * (1f / POINTS_PER_METER)
+    val offset = placement.unscaled(sceneOffset)
+    val turnedOffset = placement.unscaled(sceneOffset.rotated(placement.rotation))
     val distance = offset.length()
     val away = if (distance == 0f) Vector2.Zero else offset * (1f / distance)
     val velocity = subject.velocity * (1f / POINTS_PER_METER)
-    val strength = field.strength * falloffScale(field, distance * POINTS_PER_METER)
+    val strength =
+        field.strength * placement.strengthScale * falloffScale(field, distance * POINTS_PER_METER)
     return when (field.kind) {
         SKFieldKind.RadialGravity -> away * (-strength * subject.mass)
         SKFieldKind.LinearGravity -> field.direction.rotated(placement.rotation) * (strength * subject.mass)
@@ -162,16 +192,17 @@ internal fun fieldForce(
         SKFieldKind.Magnetic ->
             if (subject.charge == 0f) Vector2.Zero else Vector2(velocity.y, -velocity.x) * strength
         SKFieldKind.Vortex -> vortexForce(field, away, strength, subject.mass)
-        SKFieldKind.Noise -> fieldNoise(field, offset, time) * strength
+        SKFieldKind.Noise -> fieldNoise(field, turnedOffset, time) * strength
         SKFieldKind.Turbulence ->
-            fieldNoise(field, offset, time) * (strength * velocity.lengthSquared() * subject.mass)
-        SKFieldKind.Custom -> customForce(placement, offset, velocity, subject, time)
+            fieldNoise(field, turnedOffset, time) * (strength * velocity.lengthSquared() * subject.mass)
+        SKFieldKind.Custom -> customForce(placement, turnedOffset, velocity, subject, time)
     }
 }
 
 /**
  * A custom field's force: its evaluator's answer for [subject], given its [offset] from the field
- * and [velocity] in meters, both turned by the field's rotation, as Apple's are.
+ * (already turned and unscaled) and [velocity] in meters, turned by the field's rotation, as
+ * Apple's are.
  */
 private fun customForce(
     placement: SKFieldPlacement,
@@ -182,7 +213,7 @@ private fun customForce(
 ): Vector2 {
     val evaluator = placement.field.evaluator ?: return Vector2.Zero
     return evaluator(
-        offset.rotated(placement.rotation),
+        offset,
         velocity.rotated(placement.rotation),
         subject.mass,
         subject.charge,
@@ -224,8 +255,12 @@ internal fun particleFieldAcceleration(
         fieldForce(placement, SKFieldSubject(worldPosition, velocity), time) * POINTS_PER_METER
     }
 
-/** The velocity a [SKFieldKind.Velocity] field drives an affected body/particle directly towards. */
-internal fun fieldOverrideVelocity(field: SKFieldNode): Vector2 = field.direction * field.strength
+/**
+ * The velocity, in points per second, a [SKFieldKind.Velocity] field sets an affected
+ * body/particle to: its [SKFieldNode.direction] in meters per second, as Apple's does (recorded on
+ * iOS/tvOS simulators) whatever the field's strength, falloff, rotation or scale.
+ */
+internal fun fieldOverrideVelocity(field: SKFieldNode): Vector2 = field.direction * POINTS_PER_METER
 
 /**
  * How much [field]'s [SKFieldNode.falloff] weakens it at [distance] points from the field node, as
