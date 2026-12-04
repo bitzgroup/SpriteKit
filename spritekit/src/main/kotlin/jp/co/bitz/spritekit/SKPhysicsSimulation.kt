@@ -80,7 +80,8 @@ private fun step(
     val observations = findContactObservations(bodies, shapes)
     recordContactedBodies(bodies, observations)
 
-    val physicalContacts = observations.flatMap { toResolvedContacts(it, scene) }
+    val resolved = observations.associateWith { toResolvedContacts(it, scene) }
+    val physicalContacts = resolved.values.flatMap { contacts -> contacts.filterNotNull() }
     repeat(VELOCITY_ITERATIONS) {
         physicalContacts.forEach(::resolveVelocity)
         resolveJointVelocities(world.joints, nodeByBody, scene)
@@ -88,7 +89,10 @@ private fun step(
     physicalContacts.forEach(::correctPosition)
     correctJointPositions(world.joints, nodeByBody, scene)
 
-    reportContacts(world, observations)
+    reportContacts(world, observations) { observation ->
+        val contacts = resolved.getValue(observation)
+        contacts[observation.manifolds.indexOf(observation.manifold)]?.points?.firstOrNull()?.normalImpulse ?: 0f
+    }
 
     for (entry in bodies) integrateVelocity(entry.node, entry.body, dt)
     world.simulatedTime += dt
@@ -230,13 +234,14 @@ private fun observeContact(
 }
 
 /**
- * [observation]'s contacts to resolve, one per place its bodies touch, if they should physically
- * collide and aren't both immovable -- none otherwise (e.g. a sensor-only pair).
+ * [observation]'s contacts to resolve, one per place its bodies touch, in the order of its
+ * manifolds -- each `null` if they shouldn't physically collide or are both immovable (e.g. a
+ * sensor-only pair).
  */
 private fun toResolvedContacts(
     observation: SKContactObservation,
     scene: SKScene,
-): List<SKResolvedContact> = observation.manifolds.mapNotNull { toResolvedContact(observation, it, scene) }
+): List<SKResolvedContact?> = observation.manifolds.map { toResolvedContact(observation, it, scene) }
 
 /** [manifold], one of [observation]'s, as a contact to resolve -- `null` if it shouldn't be. */
 @Suppress("ReturnCount")
@@ -317,19 +322,8 @@ private fun contactPairKey(
     b: SKPhysicsBody,
 ): Pair<SKPhysicsBody, SKPhysicsBody> = if (System.identityHashCode(a) <= System.identityHashCode(b)) a to b else b to a
 
-private fun SKContactObservation.toContact(): SKPhysicsContact =
-    SKPhysicsContact(
-        bodyA,
-        bodyB,
-        manifold.point,
-        manifold.normal,
-        0f,
-    )
-
-private fun contactFrom(
-    key: Pair<SKPhysicsBody, SKPhysicsBody>,
-    manifold: SKContactManifold,
-): SKPhysicsContact = SKPhysicsContact(key.first, key.second, manifold.point, manifold.normal, 0f)
+private fun SKContactObservation.toContact(impulse: Float): SKPhysicsContact =
+    SKPhysicsContact(bodyA, bodyB, manifold.point, manifold.normal, impulse)
 
 /**
  * Diffs this step's touching pairs (from [observations], filtered by [shouldNotifyContact])
@@ -341,6 +335,7 @@ private fun contactFrom(
 private fun reportContacts(
     world: SKPhysicsWorld,
     observations: List<SKContactObservation>,
+    impulse: (SKContactObservation) -> Float,
 ) {
     val delegate = world.contactDelegate
     val seenThisFrame = mutableSetOf<Pair<SKPhysicsBody, SKPhysicsBody>>()
@@ -348,11 +343,12 @@ private fun reportContacts(
         if (!shouldNotifyContact(observation.bodyA, observation.bodyB)) continue
         val key = contactPairKey(observation.bodyA, observation.bodyB)
         seenThisFrame += key
-        val isNewContact = world.activeContacts.put(key, observation.manifold) == null
-        if (isNewContact) delegate?.didBegin(observation.toContact())
+        val contact = observation.toContact(impulse(observation))
+        val isNewContact = world.activeContacts.put(key, contact) == null
+        if (isNewContact) delegate?.didBegin(contact)
     }
     for (key in world.activeContacts.keys.filter { it !in seenThisFrame }) {
-        val manifold = world.activeContacts.remove(key) ?: continue
-        delegate?.didEnd(contactFrom(key, manifold))
+        val contact = world.activeContacts.remove(key) ?: continue
+        delegate?.didEnd(contact)
     }
 }

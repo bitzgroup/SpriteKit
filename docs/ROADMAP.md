@@ -283,7 +283,8 @@ algorithms (steering, noise, Gaussian sampling).
       `didBegin` only on the first touching frame and `didEnd` only once they stop being observed
       touching — including when one body leaves the scene entirely, since it simply stops
       appearing in that frame's observations. `SKPhysicsContact.collisionImpulse` is always `0` —
-      not threaded back from the solver in this port, see `docs/API_COMPATIBILITY.md`. 5 new tests
+      not threaded back from the solver in this port (implemented since; see
+      `docs/PARITY_GAP_PLAN.md` P5). 5 new tests
 - [x] **7c** — `SKPhysicsJoint` family: pin, spring, fixed, sliding, limit. Constructed via
       idiomatic Kotlin constructors (`SKPhysicsJointPin(bodyA, bodyB, anchor)`, etc.) rather than
       Apple's `joint(withBodyA:bodyB:...)` class-method factories; added to a scene's simulation

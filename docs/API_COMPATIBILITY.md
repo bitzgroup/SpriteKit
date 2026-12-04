@@ -659,9 +659,15 @@ categories recur throughout and are called out once here rather than per item:
   with the other (one-sidedly is enough) or tests for contact with it. Bodies rest exactly on each
   other here, where Box2D keeps about 1.5 points of skin between a body and an edge, so a contact
   can begin a little later than on Apple.
-- **`SKPhysicsContact.collisionImpulse`** is always `0` — the resolved impulse magnitude isn't
-  threaded back out of the solver to the notification path in this port. Apple's own docs are
-  vague about its exact precision/derivation too.
+- **`SKPhysicsContact.collisionImpulse`** (since 0.5.0) is Apple's number, recorded on iOS/tvOS
+  simulators: the normal impulse the collision pushed the bodies apart with at their first point
+  of contact, in kilograms times points per second (not newton-seconds) — a body's mass times the
+  change in its speed along the normal, the bounce included. Friction doesn't count, and a box
+  landing flat shares the push between its two corners, so it reports about half. `didEnd`
+  reports the impulse of the last step the bodies touched in. Two deviations: Box2D's skin keeps
+  Apple's bodies touching for a step after a slow bounce, so its `didEnd` then reports `0` where
+  this port's repeats the bounce; and a pair that doesn't collide reports `0` here, where Apple's
+  reports a number that grows with the square of the speed and matches nothing the bodies do.
 - **Contact notification (`contactTestBitMask`) is decoupled from collision response
   (`collisionBitMask`)**, matching Apple's documented contract: a pair can report contact via
   `SKPhysicsContactDelegate` without ever physically colliding (a zero-`collisionBitMask` sensor
