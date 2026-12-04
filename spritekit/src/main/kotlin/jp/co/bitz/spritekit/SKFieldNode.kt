@@ -14,9 +14,8 @@ package jp.co.bitz.spritekit
  * never less than [minimumRadius]. A field node's scale, its parents' included, acts as on Apple:
  * it makes the field `√|xScale × yScale|` times stronger and divides the distances it measures.
  *
- * Every kind of Apple's is implemented except the texture-driven velocity field
- * (`velocityField(with:)`). [noiseField] and [turbulenceField] use this port's own noise, not
- * Apple's. [region] limits a field to part of the scene, and [isExclusive] lets one field shut the
+ * Every kind of Apple's is implemented. [noiseField] and [turbulenceField] use this port's own
+ * noise, not Apple's. [region] limits a field to part of the scene, and [isExclusive] lets one field shut the
  * others out. See `docs/API_COMPATIBILITY.md`.
  */
 public class SKFieldNode private constructor(
@@ -88,10 +87,29 @@ public class SKFieldNode private constructor(
     /**
      * The acceleration [linearGravityField] applies (in meters per second squared, multiplied by
      * [strength] and *not* normalized, as on Apple — turned with this node's rotation in the
-     * scene, its parents' included) or the velocity [velocityField] sets, in meters per second.
+     * scene, its parents' included) or the velocity [velocityField] sets, in meters per second. A
+     * velocity field made with a texture has `Float.MAX_VALUE` on both axes, as on Apple, which
+     * sets no velocity of its own.
      * Unused by the other kinds.
      */
     public var direction: Vector2 = Vector2.Zero
+
+    /** What [texture] was set to, whatever this field's kind. */
+    internal var storedTexture: SKTexture? = null
+
+    /**
+     * The texture a velocity field reads its velocities from — see `velocityField(texture)`.
+     * Setting one on any velocity field makes it read the texture instead of [direction]. As on
+     * Apple (recorded on iOS/tvOS simulators), it reads back `null` on a velocity field, and a
+     * copy of a velocity field doesn't keep it; on other kinds it's kept, and unused.
+     *
+     * @since 0.5.0
+     */
+    public var texture: SKTexture?
+        get() = if (kind == SKFieldKind.Velocity) null else storedTexture
+        set(value) {
+            storedTexture = value
+        }
 
     override fun copy(): SKFieldNode = copyInto(SKFieldNode(kind, evaluator))
 
@@ -106,6 +124,7 @@ public class SKFieldNode private constructor(
         target.region = region
         target.categoryBitMask = categoryBitMask
         target.direction = direction
+        if (kind != SKFieldKind.Velocity) target.storedTexture = storedTexture
         target.smoothness = smoothness
         target.animationSpeed = animationSpeed
     }
@@ -140,6 +159,30 @@ public class SKFieldNode private constructor(
          */
         public fun velocityField(vector: Vector2): SKFieldNode =
             SKFieldNode(SKFieldKind.Velocity).apply { direction = vector }
+
+        /**
+         * A velocity field that sets each affected body's velocity from [texture] — Apple's
+         * `velocityField(with:)`, acting as Apple's does (recorded on iOS/tvOS simulators). The
+         * texture is a table indexed by the body's own velocity, not its position: with that
+         * velocity `v` in meters per second, turned by the field's rotation, the texel read is
+         * column `width / 2 + v.x × width` and row `height / 2 + v.y × height` counted from the
+         * top, each truncated towards zero (`width / 2` and `height / 2` in whole pixels). A
+         * texel's red and green bytes `c` stand for `(c − 127) / 127` meters per second, times its
+         * alpha over 255. The body's velocity is set to that times
+         * `(strength × √|xScale × yScale| / d^falloff)²`, `d` measured as for the other fields;
+         * a velocity that reads outside the texture stops the body. The velocity read is the
+         * body's at the start of the step, and gravity isn't added to the one set.
+         *
+         * @since 0.5.0
+         */
+        public fun velocityField(texture: SKTexture): SKFieldNode =
+            SKFieldNode(SKFieldKind.Velocity).apply {
+                direction = TEXTURE_FIELD_DIRECTION
+                storedTexture = texture
+            }
+
+        /** The [direction] of a velocity field made with a texture, as on Apple. */
+        internal val TEXTURE_FIELD_DIRECTION = Vector2(Float.MAX_VALUE, Float.MAX_VALUE)
 
         /**
          * A field that pulls bodies towards this node like a spring: `strength × d` newtons at `d`

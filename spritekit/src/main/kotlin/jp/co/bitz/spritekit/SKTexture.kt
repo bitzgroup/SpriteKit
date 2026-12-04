@@ -2,6 +2,7 @@ package jp.co.bitz.spritekit
 
 import android.graphics.Bitmap
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 /**
  * GPU-side state for a texture's underlying bitmap — one instance per distinct [Bitmap], shared
@@ -102,6 +103,37 @@ public open class SKTexture internal constructor(
             bitmap.width * (textureRect.right - textureRect.left),
             bitmap.height * (textureRect.bottom - textureRect.top),
         )
+
+    /** [fieldPixels]' pixels and the [SKTextureGpuState.contentVersion] they were read at. */
+    @Volatile private var cachedFieldPixels: Pair<Int, SKTexturePixels>? = null
+
+    /**
+     * This texture's own pixels (its [textureRect]'s, for a sub-region), as a velocity field
+     * reads them -- read once, and again after an [SKMutableTexture] changes them.
+     */
+    internal fun fieldPixels(): SKTexturePixels {
+        val version = gpuState.contentVersion
+        cachedFieldPixels?.let { (readAt, pixels) -> if (readAt == version) return pixels }
+        val pixels = synchronized(gpuState) { readPixels() }
+        cachedFieldPixels = version to pixels
+        return pixels
+    }
+
+    private fun readPixels(): SKTexturePixels {
+        val all = ByteBuffer.allocate(bitmap.rowBytes * bitmap.height)
+        bitmap.copyPixelsToBuffer(all)
+        val size = size()
+        val width = maxOf(1, size.x.roundToInt())
+        val height = maxOf(1, size.y.roundToInt())
+        val left = (textureRect.left * bitmap.width).roundToInt()
+        val top = (textureRect.top * bitmap.height).roundToInt()
+        val bytes = ByteArray(width * height * BYTES_PER_PIXEL)
+        for (row in 0 until height) {
+            all.position((top + row) * bitmap.rowBytes + left * BYTES_PER_PIXEL)
+            all.get(bytes, row * width * BYTES_PER_PIXEL, width * BYTES_PER_PIXEL)
+        }
+        return SKTexturePixels(width, height, bytes)
+    }
 
     /** How this texture is sampled when scaled. Defaults to [SKTextureFilteringMode.Linear]. */
     public var filteringMode: SKTextureFilteringMode = SKTextureFilteringMode.Linear

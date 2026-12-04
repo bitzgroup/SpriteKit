@@ -124,15 +124,17 @@ internal fun fieldsActingAt(
 
 /**
  * Applies every enabled [SKFieldNode] in [scene] to every matching body in [bodies]' velocity for
- * this step -- called once per substep, alongside gravity/force integration. Each force field
+ * this step -- called once per substep, after gravity/force integration. Each force field
  * accelerates a body by its force divided by the body's mass; a [SKFieldKind.Velocity] field then
  * sets the velocity directly, since Apple documents that kind as setting velocity rather than
- * accelerating it.
+ * accelerating it. A texture-driven one reads the body's [stepStartVelocity], its velocity before
+ * gravity, as Apple's does.
  */
 internal fun applyFieldForces(
     scene: SKScene,
     bodies: List<SKPhysicsEntry>,
     dt: Float,
+    stepStartVelocity: (SKPhysicsBody) -> Vector2 = { it.velocity },
 ) {
     val fields = enabledFieldNodes(scene)
     if (fields.isEmpty()) return
@@ -153,7 +155,8 @@ internal fun applyFieldForces(
             body.velocity += force * (POINTS_PER_METER / body.mass * dt)
         }
         for (placement in velocityFields) {
-            body.velocity = fieldOverrideVelocity(placement.field)
+            val start = SKFieldSubject(subject.position, stepStartVelocity(body))
+            fieldOverrideVelocity(placement, start)?.let { body.velocity = it }
         }
     }
 }
@@ -256,11 +259,38 @@ internal fun particleFieldAcceleration(
     }
 
 /**
- * The velocity, in points per second, a [SKFieldKind.Velocity] field sets an affected
- * body/particle to: its [SKFieldNode.direction] in meters per second, as Apple's does (recorded on
- * iOS/tvOS simulators) whatever the field's strength, falloff, rotation or scale.
+ * The velocity, in points per second, a [SKFieldKind.Velocity] field sets [subject] to, or `null`
+ * if it sets none, as Apple's does (recorded on iOS/tvOS simulators). Without a texture, it's the
+ * field's [SKFieldNode.direction] in meters per second, whatever the field's strength, falloff,
+ * rotation or scale -- none for a field made with a texture since taken away. With one, see
+ * [SKFieldNode.velocityField]'s texture variant.
  */
-internal fun fieldOverrideVelocity(field: SKFieldNode): Vector2 = field.direction * POINTS_PER_METER
+internal fun fieldOverrideVelocity(
+    placement: SKFieldPlacement,
+    subject: SKFieldSubject,
+): Vector2? {
+    val field = placement.field
+    val texture =
+        field.storedTexture
+            ?: return field.direction.takeIf { it != SKFieldNode.TEXTURE_FIELD_DIRECTION }?.times(POINTS_PER_METER)
+    return textureFieldVelocity(placement, subject, texture.fieldPixels())
+}
+
+/**
+ * The velocity, in points per second, [placement]'s field sets [subject] to from [pixels], its
+ * texture's -- see [SKFieldNode.velocityField]'s texture variant.
+ */
+internal fun textureFieldVelocity(
+    placement: SKFieldPlacement,
+    subject: SKFieldSubject,
+    pixels: SKTexturePixels,
+): Vector2 {
+    val field = placement.field
+    val turned = (subject.velocity * (1f / POINTS_PER_METER)).rotated(placement.rotation)
+    val offset = placement.unscaled((subject.position - placement.position) * (1f / POINTS_PER_METER))
+    val gain = field.strength * placement.strengthScale * falloffScale(field, offset.length() * POINTS_PER_METER)
+    return pixels.lookUp(turned) * (POINTS_PER_METER * gain * gain)
+}
 
 /**
  * How much [field]'s [SKFieldNode.falloff] weakens it at [distance] points from the field node, as

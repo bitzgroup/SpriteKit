@@ -122,7 +122,10 @@ private fun fieldContribution(
 ): Vector2 {
     val field = placement.field
     if (field.kind == SKFieldKind.Velocity) {
-        particle.velocity = fieldOverrideVelocity(field)
+        fieldOverrideVelocity(
+            placement,
+            SKFieldSubject(worldPosition, particle.velocity),
+        )?.let { particle.velocity = it }
         return Vector2.Zero
     }
     return particleFieldAcceleration(placement, worldPosition, particle.velocity, time)
