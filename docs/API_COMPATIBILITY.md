@@ -293,6 +293,17 @@ categories recur throughout and are called out once here rather than per item:
   `ByteBuffer` of the pixels as last written and their length, before returning and on the
   calling thread, and the texture is uploaded again the next time it's drawn. Its
   `pixelFormat` initializer is left out: only the default format exists here.
+- **Noise textures** (`SKTexture(noiseWithSmoothness, size, grayscale)`,
+  `SKTexture(vectorNoiseWithSmoothness, size)`, since 0.5.0) share the structure of Apple's,
+  recorded on iOS/tvOS simulators, **but their noise is this port's own**, so the pixels differ
+  from Apple's (which are the same every time, but undocumented). As on Apple: the size is rounded
+  to whole pixels; the same arguments give the same pixels; values span `14..240`; a grayscale
+  texture has the same value in every channel, alpha included, while color and vector noise have
+  four independent channels with red, green and blue each capped at alpha; and the smoothness,
+  not clamped, sets how large the features are in pixels whatever the texture's size — about two
+  pixels across at `0`, growing about fiftyfold per unit, every pixel independent below about
+  `-0.2`, a small texture nearly flat past `1`. Apple's vector noise shows no tie to the gradient
+  of its grayscale noise, so this one is just another color noise.
 - **`SKTexture.usesMipmaps`** draws a shrunk texture from mipmaps, averaging its texels, with
   `filteringMode` `Linear` only. On Apple's iOS/tvOS simulators it changes nothing visible; this
   library follows Apple's documentation. Under OpenGL ES 2.0 without `GL_OES_texture_npot`, a

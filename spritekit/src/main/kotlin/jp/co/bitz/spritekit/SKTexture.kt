@@ -86,6 +86,42 @@ public open class SKTexture internal constructor(
         this(bitmapFromPixelData(ByteBuffer.wrap(data), size.x.toInt(), size.y.toInt(), flipped))
 
     /**
+     * A texture of noise [size] pixels across (rounded to whole pixels) — Apple's
+     * `SKTexture(noiseWithSmoothness:size:grayscale:)`. [noiseWithSmoothness] sets how large its
+     * features are, in pixels whatever the texture's size: about two pixels across at `0`, growing
+     * about fiftyfold per unit, so that past `1` a small texture is nearly flat; at less than about
+     * `-0.2` every pixel is independent. It isn't clamped. A [grayscale] texture has the same value
+     * in every channel, alpha included; otherwise red, green, blue and alpha vary independently,
+     * the colors each capped at alpha. Values span `14..240`, and the same arguments always give
+     * the same pixels.
+     *
+     * Deviation: as on Apple in those respects (recorded on iOS/tvOS simulators), but the noise is
+     * this port's own, so the pixels differ from Apple's.
+     *
+     * @since 0.5.0
+     */
+    public constructor(noiseWithSmoothness: Float, size: Vector2, grayscale: Boolean) :
+        this(
+            noiseBitmap(
+                noiseWithSmoothness,
+                size,
+                if (grayscale) SKNoiseKind.Grayscale else SKNoiseKind.Color,
+            ),
+        )
+
+    /**
+     * A texture of vector noise [size] pixels across — Apple's
+     * `SKTexture(vectorNoiseWithSmoothness:size:)`. Like a color noise texture
+     * (`SKTexture(noiseWithSmoothness, size, grayscale = false)`), with its own noise: four
+     * independent channels, the colors each capped at alpha. Apple's has the same structure
+     * (recorded on iOS/tvOS simulators); the noise is this port's own.
+     *
+     * @since 0.5.0
+     */
+    public constructor(vectorNoiseWithSmoothness: Float, size: Vector2) :
+        this(noiseBitmap(vectorNoiseWithSmoothness, size, SKNoiseKind.Vector))
+
+    /**
      * As `SKTexture(data, size)` — Apple's `SKTexture(data:size:rowLength:alignment:)`. As on
      * Apple (verified on iOS/tvOS simulators), [rowLength] and [alignment] change nothing: the
      * rows are read as if tightly packed.
@@ -168,6 +204,17 @@ public open class SKTexture internal constructor(
             skPreload(completionHandler)
         }
     }
+}
+
+/** A noise texture's bitmap — see `SKTexture(noiseWithSmoothness, size, grayscale)`. */
+private fun noiseBitmap(
+    smoothness: Float,
+    size: Vector2,
+    kind: SKNoiseKind,
+): Bitmap {
+    val (width, height) = noiseTextureSize(size)
+    val pixels = noiseTexturePixels(smoothness, width, height, kind)
+    return bitmapFromPixelData(ByteBuffer.wrap(pixels), width, height, flipped = true)
 }
 
 /**
