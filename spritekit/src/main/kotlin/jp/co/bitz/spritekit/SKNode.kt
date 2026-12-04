@@ -1,5 +1,6 @@
 package jp.co.bitz.spritekit
 
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.time.Duration
@@ -112,6 +113,14 @@ public open class SKNode {
 
     private val mutableChildren = mutableListOf<SKNode>()
 
+    /**
+     * When this node was last added to a parent, as a count of additions across every node: a
+     * field node joins its scene when the last link above it is made, which decides which of
+     * several exclusive fields wins (see [SKFieldNode.isExclusive]).
+     */
+    internal var attachOrder: Long = 0L
+        private set
+
     /** This node's direct children, in draw order (see [zPosition] for how they're actually sorted for rendering). */
     public val children: List<SKNode> get() = mutableChildren
 
@@ -129,6 +138,7 @@ public open class SKNode {
         check(node.parent == null) { "node is already the child of another node" }
         node.parent = this
         node.transformStamp++
+        node.attachOrder = nextAttachOrder.incrementAndGet()
         mutableChildren.add(node)
     }
 
@@ -149,6 +159,7 @@ public open class SKNode {
         check(node.parent == null) { "node is already the child of another node" }
         node.parent = this
         node.transformStamp++
+        node.attachOrder = nextAttachOrder.incrementAndGet()
         mutableChildren.add(index, node)
     }
 
@@ -693,3 +704,6 @@ internal fun boundingRectOf(points: List<Vector2>): Rect {
     val ys = points.map { it.y }
     return Rect(xs.min(), ys.min(), xs.max(), ys.max())
 }
+
+/** The count of [SKNode.addChild]/[SKNode.insertChild] calls behind [SKNode.attachOrder]. */
+private val nextAttachOrder = AtomicLong()

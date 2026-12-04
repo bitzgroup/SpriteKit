@@ -61,15 +61,16 @@ public class SKPhysicsWorld {
      * The sum of the forces, in newtons, every enabled field in the scene would put on a body of
      * 1 kg with a charge of 1 at rest at [at], a point in scene coordinates — Apple's
      * `sampleFields(at:)`. Fields driven by velocity (drag, velocity, magnetic, turbulence) add
-     * nothing; a field with a `categoryBitMask` of `0` doesn't count. Apple's measures from the
+     * nothing; a field with a `categoryBitMask` of `0` doesn't count, nor does one whose
+     * [SKFieldNode.region] leaves [at] out, and an [SKFieldNode.isExclusive] field there shuts the
+     * others out, as on Apple. Apple's measures from the
      * scene's origin until the world first steps with a body in it; this one always measures from
      * where each field is. Returns a 2D vector, where Apple's has a third, always-zero component.
      */
     public fun sampleFields(at: Vector2): Vector2 {
         val scene = scene ?: return Vector2.Zero
         val subject = SKFieldSubject(at, Vector2.Zero)
-        return enabledFieldNodes(scene)
-            .filter { it.field.categoryBitMask != 0 }
+        return fieldsActingAt(enabledFieldNodes(scene), at, fieldBitMask = -1)
             .fold(Vector2.Zero) { sum, placement -> sum + fieldForce(placement, subject, simulatedTime) }
     }
 

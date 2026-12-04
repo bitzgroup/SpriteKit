@@ -90,8 +90,8 @@ private fun ageParticles(
 }
 
 /**
- * The combined acceleration every enabled, [SKEmitterNode.fieldBitMask]-matching field in
- * [fields] contributes at [particle]'s current world position.
+ * The combined acceleration the fields in [fields] acting at [particle]'s current world position
+ * contribute, through [SKEmitterNode.fieldBitMask] (see [fieldsActingAt]).
  */
 private fun fieldAccelerationSum(
     emitter: SKEmitterNode,
@@ -103,27 +103,24 @@ private fun fieldAccelerationSum(
     val worldPosition = particle.space.convertTo(particle.position, scene)
     var sum = Vector2.Zero
     val time = scene.physicsWorld.simulatedTime
-    for (placement in fields) {
-        sum += fieldContribution(placement, emitter.fieldBitMask, worldPosition, particle, time)
+    for (placement in fieldsActingAt(fields, worldPosition, emitter.fieldBitMask)) {
+        sum += fieldContribution(placement, worldPosition, particle, time)
     }
     return sum
 }
 
 /**
- * [field]'s contribution to [particle]'s acceleration this step -- [Vector2.Zero] if it doesn't
- * match [fieldBitMask]. A [SKFieldKind.Velocity] field overrides [particle]'s velocity directly
- * instead (same as it does for physics bodies), contributing zero acceleration either way.
+ * [placement]'s field's contribution to [particle]'s acceleration this step. A
+ * [SKFieldKind.Velocity] field overrides [particle]'s velocity directly instead (same as it does
+ * for physics bodies), contributing zero acceleration.
  */
-@Suppress("ReturnCount")
 private fun fieldContribution(
     placement: SKFieldPlacement,
-    fieldBitMask: Int,
     worldPosition: Vector2,
     particle: SKParticle,
     time: Double,
 ): Vector2 {
     val field = placement.field
-    if (!fieldAffects(field, fieldBitMask)) return Vector2.Zero
     if (field.kind == SKFieldKind.Velocity) {
         particle.velocity = fieldOverrideVelocity(field)
         return Vector2.Zero
