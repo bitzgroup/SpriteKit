@@ -205,7 +205,7 @@ class SKFieldNodeTest {
 
         simulatePhysics(scene, 1.seconds)
 
-        assertEquals(Vector2(3f, 4f), bodyNode.physicsBody!!.velocity)
+        assertEquals(Vector2(450f, 600f), bodyNode.physicsBody!!.velocity, "its vector in meters per second")
     }
 
     @Test
