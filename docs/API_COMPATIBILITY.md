@@ -994,6 +994,40 @@ categories recur throughout and are called out once here rather than per item:
 - **No responder-chain bubbling**: a node with `isUserInteractionEnabled == false` is never a hit
   candidate and never receives touches at all — no walking up to find an enabled ancestor.
 
+## Input (focus)
+
+- **`focusBehavior` (`SKNodeFocusBehavior`, since 0.5.0) mirrors Apple's, but focus moves follow
+  Apple's documentation, not its simulator.** Recorded on iOS/tvOS simulators (the sample app's
+  `SKNodeFocusParityTests`/`SKNodeFocusParityUITests`): the default is `None`; only `Focusable`
+  makes `canBecomeFocused` `true`, whether or not the node is interactive; `copy()` keeps it; and
+  the nodes a scene offers the focus system are its `Focusable` and `Occluding` ones that are
+  `isUserInteractionEnabled` and neither hidden nor at an `alpha` of `0` (an ancestor included).
+  Here those same rules decide which nodes take part. On the tvOS 27.2 simulator, though, Apple's
+  focus engine reports every node "not visible onscreen", so the remote never moves focus between
+  nodes; this library implements what Apple documents instead:
+  - Each frame, focus a node can no longer take (removed, hidden, made non-interactive, covered)
+    is dropped, and when nothing has focus it goes to the scene's preferred node:
+    `preferredFocusEnvironments` (each node's defaults to itself) is followed as Apple's focus
+    engine does, and a node that prefers itself without being focusable passes focus to its
+    focusable descendant nearest the top left.
+  - Arrow presses forwarded with `SKView.forwardKeyEvent` move focus, then are delivered as
+    presses as before. The next node is this library's own pick: of the focusable nodes whose
+    center lies past the focused node's frame in that direction, the one with the smallest gap
+    plus twice its center's offset across the direction. At the edge, focus stays.
+  - A node is "visually obscured" when a participant drawn in front of it (draw order as
+    `nodes(point)` sorts it) covers its whole frame, in scene space. A node with an empty
+    `frame` (a plain `SKNode`) never takes focus, and whether a node is on screen isn't checked.
+  - `shouldUpdateFocus(context)` is asked of every node containing either end of a move (the
+    scene included), and any can refuse; `didUpdateFocus(context)` then tells them all, without
+    Apple's animation coordinator. A focus reset isn't asked about.
+  - `SKFocusUpdateContext` carries nodes (`previouslyFocusedNode`/`nextFocusedNode`) and an
+    `SKFocusHeading` (the four directions, or `None`); the scene's `focusedNode` stands in for
+    `UIFocusSystem.focusedItem`. `setNeedsFocusUpdate()`/`updateFocusIfNeeded()` are
+    extensions; as on Apple, a request is honored only while nothing has focus or the focused node
+    is inside the asking node.
+  - Focus updates run on the render thread, with Android's own `View` focus untouched: the
+    `SKView` remains one view to the rest of the app.
+
 ## Input (`presses*` — remote and game-controller buttons)
 
 - **`SKPress`/`SKPressesEvent` stand in for `UIPress`/`UIPressesEvent`.** `pressesBegan(presses:
@@ -1008,7 +1042,8 @@ categories recur throughout and are called out once here rather than per item:
   view controller and forwards them. Here the host `Activity` calls
   `SKView.forwardKeyEvent(event)` from `onKeyDown`/`onKeyUp`, which delivers to the presented
   scene on the render thread. Nodes below the scene only see presses the scene passes on itself —
-  there is no focus engine or responder chain.
+  there is no responder chain, and a focused node gets no presses either, as recorded on Apple
+  (see "Focus" below).
 - **Key mapping** (`skPressTypeForKeyCode`): D-pad arrows → arrows; D-pad center, Enter, numpad
   Enter and gamepad A → `Select`; Back and Escape → `Menu`; media play/pause → `PlayPause`. Other
   keys aren't forwarded (`forwardKeyEvent` returns `false`).

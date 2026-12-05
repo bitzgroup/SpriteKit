@@ -51,6 +51,19 @@ public open class SKScene(
         internal set
 
     /**
+     * The node that has focus, or `null` — the scene's share of Apple's `UIFocusSystem.focusedItem`.
+     * Updated on the render thread, each frame and on each arrow press [SKView.forwardKeyEvent]
+     * delivers; see [SKNode.focusBehavior].
+     *
+     * @since 0.5.0
+     */
+    public var focusedNode: SKNode? = null
+        internal set
+
+    /** The node whose [setNeedsFocusUpdate] is waiting for the next focus update. */
+    internal var focusUpdateRequest: SKNode? = null
+
+    /**
      * Takes over this scene's per-frame callbacks, method by method — Apple's `SKScene.delegate`;
      * see [SKSceneDelegate]. `null` (the default) leaves them to this scene. Held strongly, where
      * Apple's is `weak`: the JVM collects reference cycles, and a weakly held delegate (an `object :`

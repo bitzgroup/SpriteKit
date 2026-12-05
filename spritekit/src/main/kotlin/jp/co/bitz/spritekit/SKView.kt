@@ -513,7 +513,9 @@ public class SKView
          * Keys with an [SKPressType] ([skPressTypeForKeyCode]) are delivered on the render thread:
          * the first key-down as [SKNode.pressesBegan], the key-up as [SKNode.pressesEnded] (or
          * [SKNode.pressesCancelled] for a cancelled key-up). Auto-repeat key-downs are consumed but
-         * not delivered, so a held button is one `began` and one `ended`, as on tvOS.
+         * not delivered, so a held button is one `began` and one `ended`, as on tvOS. An arrow's
+         * key-down first moves focus between the scene's focusable nodes, if it has any (see
+         * [SKNode.focusBehavior]).
          *
          * Returns `true` when [event] was consumed, `false` for keys with no press type. Back maps to
          * [SKPressType.Menu], and consuming it keeps the system from handling Back — as on tvOS,
@@ -531,7 +533,11 @@ public class SKView
                         isDown = event.action == KeyEvent.ACTION_DOWN,
                         isCanceled = event.isCanceled,
                     )
-                runOnGLThread { pressDispatcher.dispatch(currentScene, transition) }
+                runOnGLThread {
+                    val heading = type.focusHeading()
+                    if (transition.isDown && heading != null) currentScene?.moveFocus(heading)
+                    pressDispatcher.dispatch(currentScene, transition)
+                }
             }
             return type != null && isPressAction
         }
@@ -691,6 +697,7 @@ public class SKView
                 }
                 val deltaTime = clock.tick(now)
                 val scene = currentScene
+                scene?.updateFocus()
                 // Also covers a scene whose scaleMode was switched to `.resizeFill` after presenting.
                 scene?.let { syncResizeFillSize(it) }
                 // An outgoing scene the transition doesn't pause keeps running until it ends.

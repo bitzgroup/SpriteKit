@@ -107,6 +107,40 @@ public open class SKNode {
      */
     public var isUserInteractionEnabled: Boolean = false
 
+    /**
+     * How this node takes part in focus — Apple's `focusBehavior`; see [SKNodeFocusBehavior].
+     * Defaults to [SKNodeFocusBehavior.None]. Arrow presses forwarded with
+     * [SKView.forwardKeyEvent] move focus between the scene's focusable nodes.
+     *
+     * @since 0.5.0
+     */
+    public var focusBehavior: SKNodeFocusBehavior = SKNodeFocusBehavior.None
+
+    /**
+     * Whether this node can take focus — Apple's `canBecomeFocused`: `true` exactly when
+     * [focusBehavior] is [SKNodeFocusBehavior.Focusable]. It can still be kept from focus by being
+     * hidden, transparent, obscured or not [isUserInteractionEnabled].
+     *
+     * @since 0.5.0
+     */
+    public open val canBecomeFocused: Boolean get() = focusBehavior == SKNodeFocusBehavior.Focusable
+
+    /**
+     * Whether this node has focus in its scene — Apple's `isFocused`.
+     *
+     * @since 0.5.0
+     */
+    public val isFocused: Boolean get() = scene?.focusedNode === this
+
+    /**
+     * Where focus should go when it's given from this node — Apple's
+     * `preferredFocusEnvironments`. Defaults to this node itself; a node that isn't focusable then
+     * passes focus to its focusable descendant nearest the top left of the scene.
+     *
+     * @since 0.5.0
+     */
+    public open val preferredFocusEnvironments: List<SKNode> get() = listOf(this)
+
     /** This node's parent, or `null` if it's a root (or not yet attached to one). */
     public var parent: SKNode? = null
         private set
@@ -357,6 +391,7 @@ public open class SKNode {
         target.speed = speed
         target.name = name
         target.isUserInteractionEnabled = isUserInteractionEnabled
+        target.focusBehavior = focusBehavior
         target.userData = userData?.toMutableMap()
         target.physicsBody = physicsBody?.copyBody()
         target.constraints = constraints?.toList()
@@ -483,6 +518,25 @@ public open class SKNode {
         touches: Set<SKTouch>,
         event: SKEvent?,
     ) {}
+
+    /**
+     * Asked before focus moves from or to this node or one of its descendants — Apple's
+     * `shouldUpdateFocus(in:)`. Every node containing either end of the move is asked, the scene
+     * included; if any returns `false`, focus stays. Not asked when focus is lost because the
+     * focused node can no longer take it. `true` unless overridden.
+     *
+     * @since 0.5.0
+     */
+    public open fun shouldUpdateFocus(context: SKFocusUpdateContext): Boolean = true
+
+    /**
+     * Called after focus moved from or to this node or one of its descendants — Apple's
+     * `didUpdateFocus(in:with:)`, without its animation coordinator. Called on the render thread.
+     * A no-op unless overridden.
+     *
+     * @since 0.5.0
+     */
+    public open fun didUpdateFocus(context: SKFocusUpdateContext) {}
 
     /**
      * Called when one or more physical buttons ([presses]) go down — Apple's
