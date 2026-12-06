@@ -1187,8 +1187,9 @@ categories recur throughout and are called out once here rather than per item:
 ## Not implemented
 
 - **`SKEffectNode.filter`** — Core Image, no Android equivalent.
-- **`SKVideoNode`** — no video-texture bridge in this library yet.
-- **`SKLightNode`** / normal-map lighting and shadows — deferred with the rest of the shader system.
+- **`SKVideoNode`** — no video-texture bridge in this library.
+- **`SKLightNode`** / normal-map lighting and shadows — the renderer has no lighting pass, so
+  `SKTexture.generatingNormalMap` and the normal-texture actions are absent too.
 - **`SKReferenceNode`** file-based scene loading — no equivalent to Apple's `.sks` scene archive
   serialization format.
 - **`SKTransformNode`** — 3D rotation of a 2D subtree (`xRotation`/`yRotation`, quaternions).
