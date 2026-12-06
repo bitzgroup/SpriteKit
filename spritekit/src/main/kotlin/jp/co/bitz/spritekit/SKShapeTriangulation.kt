@@ -53,7 +53,7 @@ internal fun triangulateStroke(
     lineJoin: LineJoin = LineJoin.Miter,
     miterLimit: Float = DEFAULT_MITER_LIMIT,
 ): List<Vector2> {
-    val points = dedupeConsecutivePoints(dedupeClosingPoint(contour))
+    val points = strokePoints(contour, closed)
     if (points.size < 2 || lineWidth <= 0f) return emptyList()
 
     val halfWidth = lineWidth / 2f
@@ -238,3 +238,13 @@ private fun signedArea(polygon: List<Vector2>): Float {
 
 internal fun dedupeClosingPoint(contour: List<Vector2>): List<Vector2> =
     if (contour.size > 1 && contour.first() == contour.last()) contour.dropLast(1) else contour
+
+/**
+ * [contour]'s points to stroke, repeats removed. A [closed] contour drops a last point that
+ * repeats its first, since its closing segment joins them anyway; an open one keeps it, so a
+ * polyline that ends where it started still strokes its last segment.
+ */
+internal fun strokePoints(
+    contour: List<Vector2>,
+    closed: Boolean,
+): List<Vector2> = dedupeConsecutivePoints(if (closed) dedupeClosingPoint(contour) else contour)
