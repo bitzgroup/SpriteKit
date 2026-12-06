@@ -37,14 +37,20 @@ internal class SKTexelMask(
  * scanning rows from the bottom, each left to right; holes in them filled. The outline runs
  * through the centers of the shape's edge texels, so it lies about half a texel inside the solid
  * ones, as Apple's does to within a fraction of a texel; it's then straightened to within
- * [OUTLINE_TOLERANCE] texel. Where the shape narrows to a single texel or a corner, the outline is
+ * [tolerance] texels. Where the shape narrows to a single texel or a corner, the outline is
  * split there into several loops. Returns the loops in texel coordinates, counterclockwise or
  * not, or an empty list when the shape is too small to make a body -- under about 3 by 3 texels,
  * like Apple's.
  */
-internal fun textureOutline(mask: SKTexelMask): List<List<Vector2>> {
+internal fun textureOutline(
+    mask: SKTexelMask,
+    tolerance: Float = OUTLINE_TOLERANCE,
+): List<List<Vector2>> {
     val start = firstSolidTexel(mask) ?: return emptyList()
-    val loops = splitAtRepeats(traceBoundary(mask, start)).map { straightened(it) }.filter { abs(area(it)) > 0f }
+    val loops =
+        splitAtRepeats(
+            traceBoundary(mask, start),
+        ).map { straightened(it, tolerance) }.filter { abs(area(it)) > 0f }
     return if (loops.sumOf { abs(area(it)).toDouble() } > MIN_OUTLINE_AREA) loops else emptyList()
 }
 
@@ -112,25 +118,32 @@ private fun splitAtRepeats(path: List<Vector2>): List<List<Vector2>> {
     return loops.filter { it.size >= 3 }
 }
 
-/** [loop] straightened (Douglas-Peucker, closed) to within [OUTLINE_TOLERANCE]. */
-private fun straightened(loop: List<Vector2>): List<Vector2> {
+/** [loop] straightened (Douglas-Peucker, closed) to within [tolerance]. */
+internal fun straightened(
+    loop: List<Vector2>,
+    tolerance: Float,
+): List<Vector2> {
     // Split the loop at its two points farthest apart, then straighten each half.
     val first = 0
     val far = loop.indices.maxBy { (loop[it] - loop[first]).length() }
     val halves = listOf(loop.subList(first, far + 1), loop.subList(far, loop.size) + loop[first])
-    return halves.flatMap { simplify(it).dropLast(1) }
+    return halves.flatMap { simplify(it, tolerance).dropLast(1) }
 }
 
-private fun simplify(points: List<Vector2>): List<Vector2> {
+private fun simplify(
+    points: List<Vector2>,
+    tolerance: Float,
+): List<Vector2> {
     if (points.size < 3) return points
     val a = points.first()
     val b = points.last()
     val (index, distance) =
         (1 until points.lastIndex).map { it to distanceToSegment(points[it], a, b) }.maxBy { it.second }
-    return if (distance <= OUTLINE_TOLERANCE) {
+    return if (distance <= tolerance) {
         listOf(a, b)
     } else {
-        simplify(points.subList(0, index + 1)).dropLast(1) + simplify(points.subList(index, points.size))
+        val before = simplify(points.subList(0, index + 1), tolerance)
+        before.dropLast(1) + simplify(points.subList(index, points.size), tolerance)
     }
 }
 
@@ -149,7 +162,7 @@ private fun distanceToSegment(
     return sqrt(dx * dx + dy * dy)
 }
 
-private fun area(loop: List<Vector2>): Float =
+internal fun area(loop: List<Vector2>): Float =
     loop.indices.sumOf { (loop[it] cross loop[(it + 1) % loop.size]).toDouble() }.toFloat() / 2f
 
 /**

@@ -809,6 +809,17 @@ categories recur throughout and are called out once here rather than per item:
   `−strength × velocity` acceleration that ignored mass and `falloff`. `SKEmitterNode` particles,
   which have no mass, still slow by `strength × velocity`; Apple's drag on particles hasn't been
   recorded.
+- **`spriteTextureOutline(sprite, accuracy)` (since 0.5.0) is an addition with no Apple
+  counterpart either.** Apple traces a sprite's texture privately for GameplayKit's
+  `SKNode.obstacles(fromSpriteTextures:accuracy:)`, through a texture physics body; this function
+  returns that outline so [bitzgroup/GKSKBridge](https://github.com/bitzgroup/GKSKBridge) can
+  mirror the API. It's the texture body's traced outline (default alpha threshold, the shape found
+  first from the bottom, holes filled; its largest loop where the shape is pinched), stretched over
+  the sprite's `size` with its `anchorPoint` at the origin, counterclockwise, straightened to
+  within `accuracy` points and never below three vertices. Apple's obstacles can't be recorded:
+  on the iOS/tvOS 27.2 simulators, `obstacles(fromSpriteTextures:accuracy:)` crashes for any
+  sprite with a texture, its internal texture body failing to build, so this follows Apple's
+  documentation ("lower values result in more vertices").
 - **`physicsBodyOutline(node)` is an addition with no Apple counterpart.** Apple keeps physics-body
   shapes private and reads them only for GameplayKit's `SKNode.obstacles(fromNodePhysicsBodies:)`.
   This top-level function returns the same outline in scene space, so
