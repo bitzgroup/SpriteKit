@@ -112,6 +112,20 @@ class SKShapeTriangulationTest {
     }
 
     @Test
+    fun `an open stroke that ends at its start strokes its last segment`() {
+        val square = listOf(Vector2(0f, 0f), Vector2(10f, 0f), Vector2(10f, 10f), Vector2(0f, 10f), Vector2(0f, 0f))
+
+        val open = triangulateStroke(square, lineWidth = 1f, closed = false)
+        val closed = triangulateStroke(square, lineWidth = 1f, closed = true)
+
+        // 4 segments + a miter join at each of the 3 interior corners; the ends meet uncapped.
+        assertEquals(24 + 18, open.size)
+        assertEquals(4f * 10f + 3 * 0.25f, totalArea(open), 0.01f)
+        // The repeated last point is dropped: 4 segments, a miter join at every corner.
+        assertEquals(24 + 24, closed.size)
+    }
+
+    @Test
     fun `a square cap extends each end of an open stroke by half the line width`() {
         val line = listOf(Vector2(0f, 0f), Vector2(10f, 0f))
 

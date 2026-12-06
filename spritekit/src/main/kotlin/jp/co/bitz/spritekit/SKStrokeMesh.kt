@@ -59,7 +59,7 @@ internal fun triangulateAntialiasedStroke(
     pixelSize: Float,
     glowWidth: Float = 0f,
 ): SKStrokeMesh {
-    val points = dedupeConsecutivePoints(dedupeClosingPoint(contour))
+    val points = strokePoints(contour, closed)
     if (points.size < 2 || lineWidth <= 0f) return SKStrokeMesh(emptyList(), emptyList())
 
     val halfWidth = maxOf(lineWidth / 2f, ANTIALIAS_MIN_HALF_WIDTH_PIXELS * pixelSize)

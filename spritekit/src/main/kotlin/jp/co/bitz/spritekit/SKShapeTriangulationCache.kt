@@ -192,7 +192,7 @@ internal fun strokeDistancesOf(
 
 /** [contour]'s segments, in order, its closing one included when it's closed. */
 private fun segmentsOf(contour: SKFlattenedContour): List<Pair<Vector2, Vector2>> {
-    val points = dedupeConsecutivePoints(dedupeClosingPoint(contour.points))
+    val points = strokePoints(contour.points, contour.closed)
     if (points.size < 2) return emptyList()
     val count = if (contour.closed && points.size > 2) points.size else points.size - 1
     return (0 until count).map { points[it] to points[(it + 1) % points.size] }
