@@ -5,9 +5,8 @@ import android.graphics.Path
 /**
  * A rigid-body shape and its dynamics, attached to an [SKNode] via [SKNode.physicsBody] — mirrors
  * Apple's `SKPhysicsBody`. Construct via the [circleOfRadius]/[rectangleOf]/[polygonFrom]/
- * [edgeLoopFrom]/[edgeChainFrom]/[edgeFrom]/[bodies] factories, matching Apple's own initializers
- * (`bodies(fromTexture:...)` texture-alpha-mask bodies aren't implemented — see
- * `docs/API_COMPATIBILITY.md`).
+ * [edgeLoopFrom]/[edgeChainFrom]/[edgeFrom]/[bodies]/[texture] factories, matching Apple's own
+ * initializers.
  *
  * Simulated by [SKPhysicsWorld] once its owning node is part of a presented [SKScene]'s tree. All
  * state is confined to [SKView]'s render thread, like the rest of the scene graph.
@@ -379,6 +378,41 @@ public class SKPhysicsBody internal constructor(
                 friction = first?.friction ?: friction
             }
         }
+
+        /**
+         * A body shaped like [texture]'s solid texels, scaled to [size] and centered on the
+         * node's origin — Apple's `init(texture:size:)`. A texel is solid when its alpha is above
+         * Apple's default threshold, about `0.05`; see the [alphaThreshold] overload. Returns
+         * `null` when there's too little to trace, as Apple does.
+         *
+         * Like Apple's (recorded on iOS/tvOS simulators), the body takes only the solid texels
+         * connected, by edges or corners, to the first one found scanning rows from the bottom
+         * of the texture, each left to right — another separate shape in the texture is left
+         * out — with any holes filled. Its outline runs through the centers of the shape's edge
+         * texels, about half a texel inside it; Apple's outline lies the same way to within a
+         * fraction of a texel, but its tracing is undocumented, so vertices differ. Too small a
+         * shape — under about 3 by 3 texels, or a line one texel thick — makes no body.
+         *
+         * @since 0.5.0
+         */
+        public fun texture(
+            texture: SKTexture,
+            size: Vector2,
+        ): SKPhysicsBody? = texture(texture, DEFAULT_TEXTURE_BODY_ALPHA_THRESHOLD, size)
+
+        /**
+         * A body shaped like [texture]'s texels whose alpha is above [alphaThreshold] (`0` to
+         * `1`), scaled to [size] — Apple's `init(texture:alphaThreshold:size:)`. As on Apple, a
+         * texel must be strictly above the threshold, so `1` leaves nothing; see the overload
+         * without it for how the shape is traced.
+         *
+         * @since 0.5.0
+         */
+        public fun texture(
+            texture: SKTexture,
+            alphaThreshold: Float,
+            size: Vector2,
+        ): SKPhysicsBody? = textureBodyShape(texture, alphaThreshold, size)?.let(::SKPhysicsBody)
 
         private fun firstSubpath(path: Path): SKFlattenedContour =
             flattenPath(path).firstOrNull() ?: SKFlattenedContour(emptyList(), closed = false)

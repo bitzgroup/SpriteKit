@@ -635,7 +635,17 @@ categories recur throughout and are called out once here rather than per item:
   its parts to collide with but no area. Two of Apple's results aren't mirrored: with an edge body
   first, Apple's density and mass come out NaN (the port uses the edge's density); with a compound
   first, Apple's density comes out 22,500 times too large (the port uses that compound's density).
-- **`bodies(fromTexture:...)`** (texture-alpha-mask bodies) is not implemented.
+- **Texture bodies** (`texture(texture, size)`, `texture(texture, alphaThreshold, size)`, since
+  0.5.0) stand in for Apple's `init(texture:size:)`/`init(texture:alphaThreshold:size:)` and
+  return `null` where Apple's return `nil`. Recorded on iOS/tvOS simulators: a texel counts when
+  its alpha is strictly above the threshold (by default about `0.05`, between `12/255` and
+  `16/255`); only the texels connected, by edges or corners, to the first one found scanning rows
+  from the bottom make the shape, so another separate shape in the texture is left out; holes are
+  filled; the outline lies about half a texel inside the solid texels; and a shape under about 3
+  by 3 texels, or a line one texel thick, makes no body. **Apple's tracing is undocumented, so the
+  outline is this port's own**: through the centers of the shape's edge texels, straightened to
+  within half a texel, and split into loops where the shape narrows to a texel or a corner. Its
+  edges fall within a texel of Apple's and its area within a few percent.
 - **`usesPreciseCollisionDetection` is accepted with no effect**: there is no swept collision
   detection, so a body fast enough to cross another within one 1/120-second step can pass
   through it.
