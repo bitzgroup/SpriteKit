@@ -8,7 +8,8 @@ private const val BYTE_MAX = 255f
 
 /**
  * A texture's pixels, [width] by [height], as the premultiplied RGBA bytes it holds, the top row
- * first -- what a texture-driven velocity field reads its velocities from.
+ * first -- what a texture-driven velocity field reads its velocities from, and a texture body its
+ * shape.
  */
 internal class SKTexturePixels(
     val width: Int,
@@ -20,6 +21,12 @@ internal class SKTexturePixels(
             "$width x $height pixels need more than ${bytes.size} bytes."
         }
     }
+
+    /** The alpha byte, `0` to `255`, of the texel at [column] and [rowFromTop]. */
+    fun alphaAt(
+        column: Int,
+        rowFromTop: Int,
+    ): Int = unsigned(bytes[(rowFromTop * width + column) * BYTES_PER_PIXEL + 3])
 
     /**
      * The velocity, in meters per second, the texel at [column] and [rowFromTop] stands for, as
