@@ -1184,12 +1184,51 @@ categories recur throughout and are called out once here rather than per item:
   attributes' names or types, change.
 - `SKWarpGeometry` mesh warp rendering isn't implemented.
 
+## Lighting (`SKLightNode`, normal maps)
+
+- **Sprites are lit and shadowed as on Apple** (recorded on iOS/tvOS simulators by the sample
+  app's `SKLightNodeParityTests`, whose model the renderer's lit shader follows to within a step
+  or two of 255). Apple documents none of it:
+  - each light sits a quarter of the scene's smaller side above the scene, and lighting is worked
+    out in the scene's coordinates, whatever the sprite's or a parent's scale;
+  - a light adds diffuse light, the sprite's color × `lightColor` (times its alpha) ×
+    `max(0, N·L)`; ambient light, the sprite's color × `ambientColor`, everywhere; and a white
+    highlight, `0.255 × max(0, R·V)^16`, whatever the light's and the sprite's colors;
+  - `falloff` fades the diffuse light and the highlight by `min(1, (2h / (falloff × r))²)`, `h`
+    being the light's height and `r` its distance; `0` doesn't fade them;
+  - a sprite without a `normalTexture` is lit as by a flat one of `(127, 127, 255)`, not exactly
+    straight out of the screen;
+  - a sprite no enabled light reaches through its `lightingBitMask` draws unlit, not dark;
+  - lighting shows when a scene is drawn, by `SKView` or by `SKView.texture` of the scene, but
+    `SKView.texture` of any other node draws its sprites unlit;
+  - a caster's shadow is hard-edged, follows its texture's alpha wherever that isn't `0`, and is
+    as dark at any node alpha above `0`; a hidden caster, or one at an alpha of `0`, casts none;
+  - a pixel in a light's shadow has all the light on it, every light's, mixed towards that light's
+    `shadowColor` by its alpha;
+  - a shadow falls when the caster's `shadowCastBitMask` shares a bit with the light's
+    `categoryBitMask`. The receiving sprite's `shadowedBitMask` changes nothing, even at `0`.
+- **At most eight enabled lights light a scene**: the first eight in its tree order. Apple lights
+  each sprite by up to eight.
+- **A sprite drawn with an `SKShader` isn't lit**, and neither are labels, shapes, particles or
+  tile maps; Apple lights sprites only, too.
+- **Shadows are found by stepping from each pixel towards the light** across a map of the
+  casters, as large as the frame, up to 256 steps; a caster outside the frame casts no shadow
+  into it, and a caster thinner than a step can be missed.
+- **`SKTexture.generatingNormalMap(withSmoothness, contrast)`** treats the texture's Rec. 601
+  luma as height, as Apple's does (recorded on iOS/tvOS simulators): without smoothing, each
+  texel faces down the luma's central difference times the contrast, stored as
+  `floor((n + 1) / 2 × 255)`. `generatingNormalMap()` acts like a contrast of `12` without
+  smoothing. Above a smoothness of `0`, this port blurs the luma first so that a slope spreads
+  over up to four texels either side, as far as Apple's does; Apple's rule wasn't recorded, so
+  the texels differ.
+- **`SKAction.animate(withNormalTextures:timePerFrame:resize:restore:)` is
+  `SKAction.animateWithNormalTextures`**: Kotlin can't tell it from `animate` by its argument
+  labels. `setNormalTexture(_:resize:)` keeps its name.
+
 ## Not implemented
 
 - **`SKEffectNode.filter`** — Core Image, no Android equivalent.
 - **`SKVideoNode`** — no video-texture bridge in this library.
-- **`SKLightNode`** / normal-map lighting and shadows — the renderer has no lighting pass, so
-  `SKTexture.generatingNormalMap` and the normal-texture actions are absent too.
 - **`SKReferenceNode`** file-based scene loading — no equivalent to Apple's `.sks` scene archive
   serialization format.
 - **`SKTransformNode`** — 3D rotation of a 2D subtree (`xRotation`/`yRotation`, quaternions).

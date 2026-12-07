@@ -64,6 +64,8 @@ This project is under active development. Implemented so far:
 - **Shaders:** `SKShader`/`SKUniform`/`SKAttribute` on sprites, shapes, emitters and effect nodes
   (scenes included), with Apple's built-in shader symbols, plus the built-in `SKShader.grayscale`
   example
+- **Lighting:** `SKLightNode` lighting and shadows, sprites' normal textures, and
+  `SKTexture.generatingNormalMap`
 
 Every public API has KDoc, and known differences from Apple's SpriteKit are recorded in
 [`docs/API_COMPATIBILITY.md`](docs/API_COMPATIBILITY.md). API still missing is listed in
@@ -281,6 +283,22 @@ val pulse =
         """,
     )
 outline.strokeShader = pulse
+```
+
+### Lighting
+
+```kotlin
+val torch =
+    SKLightNode().apply {
+        position = Vector2(200f, 300f)
+        lightColor = Color.rgb(255, 230, 180)
+        ambientColor = Color.rgb(40, 40, 50)
+    }
+scene.addChild(torch)
+
+wall.lightingBitMask = 1 // lit by lights in category 1, torch's default
+wall.normalTexture = wall.texture?.generatingNormalMap()
+crate.shadowCastBitMask = 1 // casts a shadow from torch
 ```
 
 ## Usage as a git submodule

@@ -36,7 +36,8 @@ internal sealed class SKActionKind {
 
     data class ResizeBy(val delta: Vector2) : SKActionKind()
 
-    data class SetTexture(val texture: SKTexture, val resize: Boolean) : SKActionKind()
+    /** With [normal], sets [SKSpriteNode.normalTexture] instead of [SKSpriteNode.texture]. */
+    data class SetTexture(val texture: SKTexture, val resize: Boolean, val normal: Boolean = false) : SKActionKind()
 
     data class SpeedTo(val speed: Float) : SKActionKind()
 
@@ -83,11 +84,13 @@ internal sealed class SKActionKind {
 
     data class Custom(val block: (SKNode, Duration) -> Unit) : SKActionKind()
 
+    /** With [normal], steps [SKSpriteNode.normalTexture] instead of [SKSpriteNode.texture]. */
     data class Animate(
         val textures: List<SKTexture>,
         val timePerFrame: Duration,
         val resize: Boolean,
         val restore: Boolean,
+        val normal: Boolean = false,
     ) : SKActionKind()
 
     data object Play : SKActionKind()

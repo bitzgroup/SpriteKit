@@ -414,9 +414,11 @@ public class SKView
             // Rounded up, but not for float error: a rotated 20-unit frame can measure 20.000002.
             val pixelWidth = ceil(area.width - TEXTURE_SIZE_TOLERANCE).toInt().coerceAtLeast(1)
             val pixelHeight = ceil(area.height - TEXTURE_SIZE_TOLERANCE).toInt().coerceAtLeast(1)
+            // As on Apple (recorded on iOS/tvOS simulators), only a scene is drawn lit.
+            val lighting = (node as? SKScene)?.let(::subtreeLighting)
             val bitmap =
                 sceneRenderer.drawToBitmap(
-                    commands = buildSubtreeRenderCommands(node, pixelSize = 1f),
+                    commands = buildSubtreeRenderCommands(node, pixelSize = 1f, lighting),
                     area = area,
                     pixelWidth = pixelWidth,
                     pixelHeight = pixelHeight,
@@ -424,6 +426,7 @@ public class SKView
                     resourceRegistry = resourceRegistry,
                     viewWidth = viewWidth,
                     viewHeight = viewHeight,
+                    lighting = lighting,
                 )
             return SKTexture(bitmap)
         }

@@ -38,8 +38,8 @@ internal data class SKVertexColor(
  * [SKCropNode] — that node's [mask].
  * [masksByThreshold] says how the command covers a mask it's part of: wholly wherever its alpha
  * reaches [SK_MASK_THRESHOLD] (sprites and other textured quads) or by its alpha (shapes). A
- * command with a [group] draws that group's image as its texture instead of [texture]. Not part of
- * the public API.
+ * command with a [group] draws that group's image as its texture instead of [texture]. A lit
+ * sprite's command says how it's lit ([lit]). Not part of the public API.
  */
 internal data class SKRenderCommand(
     val texture: SKTexture?,
@@ -52,6 +52,7 @@ internal data class SKRenderCommand(
     val pathLength: Float = 0f,
     val attributeValues: Map<String, SKAttributeValue> = emptyMap(),
     val group: SKRenderGroup? = null,
+    val lit: SKRenderLit? = null,
 )
 
 /** The alpha at which a sprite's pixel covers an [SKCropNode]'s mask, as on Apple (recorded on iOS/tvOS). */
@@ -98,26 +99,36 @@ internal class SKRenderMask(
  *
  * [pixelSize] is one screen pixel in points (`1 / density`), which antialiased [SKShapeNode]
  * outlines size their fade by; `0` draws every outline hard-edged.
+ *
+ * With [lighting] ([sceneLighting]'s, into the space of the scene's camera, or else the scene's
+ * own, which the commands are in), every sprite it lights carries its [SKRenderCommand.lit], and
+ * every sprite casting a shadow is recorded in its [SKSceneLighting.casters].
  */
 internal fun buildRenderCommands(
     scene: SKScene,
     pixelSize: Float = 0f,
-): List<SKRenderCommand> = SKRenderCommandCollector(scene.camera ?: scene, pixelSize).collectRoot(scene)
+    lighting: SKSceneLighting? = null,
+): List<SKRenderCommand> =
+    SKRenderCommandCollector(scene.camera ?: scene, pixelSize, lighting = lighting).collectRoot(scene)
 
 /**
  * The [SKRenderCommand]s that draw [node] and its descendants on their own, in the space of
  * [node]'s parent (its own space if it has none), the space its
  * [SKNode.calculateAccumulatedFrame] is in — what [SKView.texture] renders. [node]'s own transform,
- * alpha and visibility apply; its ancestors' don't.
+ * alpha and visibility apply; its ancestors' don't. A scene is lit by [lighting]
+ * ([subtreeLighting]'s), as [buildRenderCommands] lights it.
  */
 internal fun buildSubtreeRenderCommands(
     node: SKNode,
     pixelSize: Float = 0f,
+    lighting: SKSceneLighting? = null,
 ): List<SKRenderCommand> {
-    val commands = SKRenderCommandCollector(node.parent ?: node, pixelSize).collectRoot(node)
+    val commands = SKRenderCommandCollector(node.parent ?: node, pixelSize, lighting = lighting).collectRoot(node)
     if (node.parent != null) return commands
     // Without a parent, the walk drew in the node's own space; its frame applies its transform.
-    return SKRenderCommandMapper(node::localToParent, base = null).map(commands)
+    val mapper = SKRenderCommandMapper(node::localToParent, base = null)
+    lighting?.casters?.forEach { casters -> casters.replaceAll(mapper::map) }
+    return mapper.map(commands)
 }
 
 /**
@@ -132,7 +143,7 @@ private class SKRenderCommandMapper(
 
     fun map(commands: List<SKRenderCommand>): List<SKRenderCommand> = commands.map(::map)
 
-    private fun map(command: SKRenderCommand): SKRenderCommand =
+    fun map(command: SKRenderCommand): SKRenderCommand =
         command.copy(
             vertices = command.vertices.map { it.copy(position = transform(it.position)) },
             mask = map(command.mask),
@@ -170,6 +181,7 @@ private class RenderContext(
     val worldVersion: Long,
     val referenceVersion: Long,
     val pixelSize: Float,
+    val lighting: SKSceneLighting? = null,
 )
 
 /**
@@ -186,6 +198,8 @@ private class SKRenderCommandCollector(
      * [SKEmitterNode.targetNode]), keyed by that node: they're drawn with it, not with the emitter.
      */
     private val emittersBySpace: IdentityHashMap<SKNode, MutableList<SKEmitterNode>> = IdentityHashMap(),
+    /** The scene's lighting, when its sprites are drawn lit. */
+    private val lighting: SKSceneLighting? = null,
 ) {
     private val commands = mutableListOf<Pair<SKRenderCommand, Pair<Float, Int>>>()
     private var order = 0
@@ -276,7 +290,16 @@ private class SKRenderCommandCollector(
         }
         if (!hidden && alpha > 0f) {
             val context =
-                RenderContext(referenceNode, mask, ::add, zPosition, worldVersion, referenceVersion, pixelSize)
+                RenderContext(
+                    referenceNode,
+                    mask,
+                    ::add,
+                    zPosition,
+                    worldVersion,
+                    referenceVersion,
+                    pixelSize,
+                    lighting,
+                )
             addCommand(node, context, alpha)
             emittersBySpace[node]?.forEach { addParticleCommands(it, node, context, alpha) }
         }
@@ -304,7 +327,7 @@ private class SKRenderCommandCollector(
             } else {
                 SKRenderMask(maskCommands(node, maskNode).ifEmpty { return }, parent = mask)
             }
-        val group = SKRenderCommandCollector(referenceNode, pixelSize, cropMask, emittersBySpace)
+        val group = SKRenderCommandCollector(referenceNode, pixelSize, cropMask, emittersBySpace, lighting)
         for (child in node.children) group.visit(child, inheritedAlpha, false, zPosition, worldVersion)
         for (command in group.sorted()) add(command, zPosition)
     }
@@ -326,7 +349,7 @@ private class SKRenderCommandCollector(
     ) {
         if (hidden || alpha <= 0f) return
         val frame = node.calculateAccumulatedFrame().takeIf { it.hasArea } ?: return
-        val group = SKRenderCommandCollector(referenceNode, pixelSize, mask = null, emittersBySpace)
+        val group = SKRenderCommandCollector(referenceNode, pixelSize, mask = null, emittersBySpace, lighting)
         emittersBySpace[node]?.let { emitters ->
             val context =
                 RenderContext(referenceNode, null, group::add, zPosition, worldVersion, referenceVersion, pixelSize)
@@ -424,7 +447,7 @@ private fun addSpriteCommand(
                 texture,
             ).flatMap { quadVertices(node.convertAllTo(it.corners, context.referenceNode), it.uv) }
         }
-    context.add(
+    val command =
         SKRenderCommand(
             texture = texture,
             blendMode = node.blendMode,
@@ -440,9 +463,17 @@ private fun addSpriteCommand(
             mask = context.mask,
             shader = node.shader,
             attributeValues = node.attributeValues,
-        ),
-        context.zPosition,
-    )
+        )
+    val lighting = context.lighting
+    if (lighting == null) {
+        context.add(command, context.zPosition)
+        return
+    }
+    // A caster hides what's behind it wherever it's drawn at all, whatever crops it.
+    if (node.shadowCastBitMask != 0) {
+        lighting.addCaster(command.copy(mask = null, shader = null), node.shadowCastBitMask)
+    }
+    context.add(command.copy(lit = lighting.litFor(node)), context.zPosition)
 }
 
 private fun addLabelCommand(

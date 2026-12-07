@@ -292,6 +292,7 @@ internal class SKSceneRenderer {
     private lateinit var defaultBinding: SKProgramBinding
     private lateinit var maskBinding: SKProgramBinding
     private var whiteTextureId = 0
+    private val lightingRenderer = SKLightingRenderer()
 
     /** The framebuffers masks are drawn into, by [SKDrawTarget.depth], then [maskSlot]. */
     private val maskFramebuffers = mutableListOf<MutableList<SKOffscreenFramebuffer?>>()
@@ -317,6 +318,7 @@ internal class SKSceneRenderer {
         defaultBinding = linkBinding(compileProgram(VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE))
         maskBinding = linkBinding(compileProgram(VERTEX_SHADER_SOURCE, MASK_FRAGMENT_SHADER_SOURCE))
         whiteTextureId = createWhiteTexture()
+        lightingRenderer.onSurfaceCreated { vertex, fragment -> linkBinding(compileProgram(vertex, fragment)) }
         // A new context: the old framebuffers went with the old one.
         maskFramebuffers.clear()
         idleGroupFramebuffers.clear()
@@ -332,8 +334,8 @@ internal class SKSceneRenderer {
      * [SKScene.backgroundColor] and draws [scene]'s content into it. [allowsTransparency] keeps the
      * background's alpha (see [SKView.allowsTransparency]). [pixelSize] is passed to
      * [buildRenderCommands]. [showsPhysics] draws every physics body's outline on top, one view
-     * pixel wide (see [physicsOutlineCommands]). Returns what the frame cost, for [SKView]'s
-     * statistics overlay. Leaves [framebuffer] bound.
+     * pixel wide (see [physicsOutlineCommands]). The scene's [SKLightNode]s light it. Returns
+     * what the frame cost, for [SKView]'s statistics overlay. Leaves [framebuffer] bound.
      */
     @Suppress("LongParameterList")
     fun draw(
@@ -358,17 +360,52 @@ internal class SKSceneRenderer {
         val size = Vector2(viewWidth.toFloat(), viewHeight.toFloat())
         val toPixels = SKAffineTransform.fromProjection(projection, size.x, size.y)
         val target = SKDrawTarget(framebuffer?.framebuffer ?: 0, viewWidth, viewHeight, toPixels, Vector2.Zero, size)
+        val reference = scene.camera ?: scene
+        val lighting = sceneLighting(scene, affineTransformOf { scene.convertTo(it, reference) })
+        var commands = buildRenderCommands(scene, pixelSize, lighting)
+        if (showsPhysics) {
+            val unitsPerPixel = (projection.right - projection.left) / size.x
+            commands = commands + physicsOutlineCommands(scene, reference, unitsPerPixel)
+        }
+        prepareLighting(lighting, target, resourceRegistry)
+
         target.bind(target.framebuffer)
         val clear = backgroundClearColor(scene.backgroundColor, allowsTransparency)
         GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        return drawCommands(commands, resourceRegistry, target, target.framebuffer).also { lightingRenderer.finish() }
+    }
 
-        var commands = buildRenderCommands(scene, pixelSize)
-        if (showsPhysics) {
-            val unitsPerPixel = (projection.right - projection.left) / size.x
-            commands = commands + physicsOutlineCommands(scene, scene.camera ?: scene, unitsPerPixel)
+    /**
+     * Gets [lighting], that of the frame about to be drawn into [target], ready to light its
+     * sprites: draws its casters into the occluder maps, in [target]'s pixels.
+     */
+    private fun prepareLighting(
+        lighting: SKSceneLighting?,
+        target: SKDrawTarget,
+        resourceRegistry: SKResourceRegistry,
+    ) {
+        lightingRenderer.prepare(lighting, target.width, target.height, target.toPixels) { casters, binding ->
+            GLES20.glUseProgram(binding.program)
+            GLES20.glUniformMatrix4fv(
+                binding.mvpUniform,
+                1,
+                false,
+                target.toPixels.toClipSpace(target.width.toFloat(), target.height.toFloat()),
+                0,
+            )
+            var index = 0
+            while (index < casters.size) {
+                val run = takeRun(casters, index)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId(run.first().texture, resourceRegistry))
+                GLES20.glUniform1i(binding.textureUniform, 0)
+                val locations = uploadVertices(run, binding, globalAlpha = 1f)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, run.sumOf { it.vertices.size })
+                for (location in locations) GLES20.glDisableVertexAttribArray(location)
+                index += run.size
+            }
         }
-        return drawCommands(commands, resourceRegistry, target, target.framebuffer)
     }
 
     /**
@@ -467,9 +504,9 @@ internal class SKSceneRenderer {
     /**
      * Draws [commands], whose vertices are in the same space as [area], into an offscreen
      * framebuffer of [pixelWidth]x[pixelHeight] covering [area], over [background] (a transparent
-     * one when `null`), and reads it back as a premultiplied bitmap — [SKView.texture]. Leaves
-     * the default framebuffer bound and the viewport covering the whole [viewWidth]x[viewHeight]
-     * view.
+     * one when `null`), lit by [lighting], and reads it back as a premultiplied bitmap —
+     * [SKView.texture]. Leaves the default framebuffer bound and the viewport covering the whole
+     * [viewWidth]x[viewHeight] view.
      */
     @Suppress("LongParameterList")
     fun drawToBitmap(
@@ -481,22 +518,25 @@ internal class SKSceneRenderer {
         resourceRegistry: SKResourceRegistry,
         viewWidth: Int,
         viewHeight: Int,
+        lighting: SKSceneLighting? = null,
     ): Bitmap {
         val framebuffer = SKOffscreenFramebuffer(pixelWidth, pixelHeight)
         try {
-            framebuffer.bind()
-            val clear = backgroundClearColor(background ?: Color.TRANSPARENT, allowsTransparency = true)
-            GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             // `top` is the rect's smaller y (see Rect): the bottom edge of the image.
             val projection = SKSceneProjection(area.left, area.right, area.top, area.bottom)
             val size = Vector2(pixelWidth.toFloat(), pixelHeight.toFloat())
             val toPixels = SKAffineTransform.fromProjection(projection, size.x, size.y)
             val target = SKDrawTarget(framebuffer.framebuffer, pixelWidth, pixelHeight, toPixels, Vector2.Zero, size)
+            prepareLighting(lighting, target, resourceRegistry)
+            framebuffer.bind()
+            val clear = backgroundClearColor(background ?: Color.TRANSPARENT, allowsTransparency = true)
+            GLES20.glClearColor(clear[0], clear[1], clear[2], clear[3])
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             drawCommands(commands, resourceRegistry, target, target.framebuffer)
             framebuffer.bind()
             return framebuffer.readBitmap()
         } finally {
+            lightingRenderer.finish()
             framebuffer.release()
             GLES20.glViewport(0, 0, viewWidth, viewHeight)
         }
@@ -651,13 +691,7 @@ internal class SKSceneRenderer {
         val first = run.first()
         if (maskPass) applyBlendMode(SKBlendMode.Alpha) else applyBlendMode(first.blendMode)
 
-        val binding =
-            when {
-                maskPass -> maskBinding
-                first.shader != null -> resolveProgram(first.shader, resourceRegistry, masked = maskTexture != null)
-                maskTexture != null -> maskBinding
-                else -> defaultBinding
-            }
+        val binding = programFor(first, resourceRegistry, maskTexture != null, maskPass)
         GLES20.glUseProgram(binding.program)
         GLES20.glUniformMatrix4fv(binding.mvpUniform, 1, false, target.mvp, 0)
 
@@ -681,11 +715,34 @@ internal class SKSceneRenderer {
                 MASK_PASS_ALPHA
             },
         )
+        if (binding === lightingRenderer.litBinding && first.lit != null) {
+            lightingRenderer.bind(first.lit, { textureId(it, resourceRegistry) }, whiteTextureId)
+        }
 
         val vertexCount = run.sumOf { it.vertices.size }
         val locations = uploadVertices(run, binding, target.globalAlpha)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
         for (location in locations) GLES20.glDisableVertexAttribArray(location)
+    }
+
+    /**
+     * The program [command]'s run draws with: as coverage with [maskPass]; else its shader's, the
+     * lit program when it's lit, or the default one — each applying a mask when [masked].
+     */
+    private fun programFor(
+        command: SKRenderCommand,
+        resourceRegistry: SKResourceRegistry,
+        masked: Boolean,
+        maskPass: Boolean,
+    ): SKProgramBinding {
+        val litBinding = lightingRenderer.litBinding.takeIf { lightingRenderer.canLight(command.lit) }
+        return when {
+            maskPass -> maskBinding
+            command.shader != null -> resolveProgram(command.shader, resourceRegistry, masked)
+            litBinding != null -> litBinding
+            masked -> maskBinding
+            else -> defaultBinding
+        }
     }
 
     /**
@@ -953,6 +1010,7 @@ private fun takeRun(
             command.mask === first.mask &&
             command.masksByThreshold == first.masksByThreshold &&
             command.shader === first.shader &&
+            command.lit == first.lit &&
             command.group == null &&
             first.group == null
     var end = startIndex + 1

@@ -598,7 +598,8 @@ full parity; see `docs/ARCHITECTURE.md`.
 - `SKEffectNode.filter` — Core Image, no Android equivalent
 - `SKVideoNode` — video-texture playback; no immediate `SurfaceTexture`/`MediaPlayer` bridge
 - `SKLightNode` / normal-map lighting and shadows — shader-dependent, deferred with the rest of
-  the advanced shader system
+  the advanced shader system at the time; implemented since, recorded on iOS/tvOS simulators (see
+  `docs/API_COMPATIBILITY.md`'s "Lighting")
 - `SKWarpGeometry` — mesh warp rendering
 - `SKFieldNode`'s noise/turbulence/electric/magnetic/spring/vortex fields and texture-based
   (checkerboard) velocity fields — only the radial gravity/linear gravity/drag/velocity subset was
