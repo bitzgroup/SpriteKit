@@ -2,9 +2,7 @@ package jp.co.bitz.spritekit
 
 import android.graphics.Path
 import android.graphics.PathMeasure
-import kotlin.random.Random
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -142,6 +140,63 @@ public class SKAction internal constructor(
             shortestUnitArc: Boolean = false,
         ): SKAction = SKAction(duration, SKActionKind.RotateTo(angle, shortestUnitArc))
 
+        /**
+         * Turns the joints from this node's parent up to [rootNode] so this node reaches
+         * [to], in scene coordinates — Apple's `reach(to:rootNode:duration:)`. As on Apple
+         * (verified on iOS/tvOS simulators), the pose is solved once when the action starts, by
+         * cyclic coordinate descent within each joint's [SKNode.reachConstraints], and each joint
+         * then turns linearly to it over [duration]. The bones are the joints' children's
+         * positions, with scale left out, as in Apple's solver. If [rootNode] isn't an ancestor
+         * of this node, nothing turns. [reversed] gives the same reach.
+         */
+        public fun reach(
+            to: Vector2,
+            rootNode: SKNode,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.Reach(to, null, rootNode))
+
+        /**
+         * As `reach(to, rootNode, duration)`, taking as long as the end node's path at [velocity]
+         * points a second — Apple's `reach(to:rootNode:velocity:)`. As on Apple, the duration is
+         * worked out when the action is made, for the chain of first children down from
+         * [rootNode]: the end node's path to the solved pose, measured as the chords between its
+         * places at 0, 1/8, …, 7/8 of the way. A [rootNode] without children takes no time.
+         */
+        public fun reach(
+            to: Vector2,
+            rootNode: SKNode,
+            velocity: Float,
+        ): SKAction =
+            SKAction(
+                reachDurationSeconds(to, rootNode, velocity).seconds,
+                SKActionKind.Reach(to, null, rootNode),
+            )
+
+        /**
+         * As `reach(to, rootNode, duration)`, toward [to]'s position when the action starts —
+         * Apple's `reach(to:rootNode:duration:)` with a node.
+         */
+        public fun reach(
+            to: SKNode,
+            rootNode: SKNode,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.Reach(null, to, rootNode))
+
+        /**
+         * As `reach(to, rootNode, velocity)`, toward [to]'s position — Apple's
+         * `reach(to:rootNode:velocity:)` with a node. The duration is worked out from where
+         * [to] is when the action is made.
+         */
+        public fun reach(
+            to: SKNode,
+            rootNode: SKNode,
+            velocity: Float,
+        ): SKAction =
+            SKAction(
+                reachDurationSeconds(reachTargetPosition(to), rootNode, velocity).seconds,
+                SKActionKind.Reach(null, to, rootNode),
+            )
+
         /** Rotates by [delta] radians, relative to this node's current rotation, over [duration]. */
         public fun rotateBy(
             delta: Float,
@@ -238,7 +293,10 @@ public class SKAction internal constructor(
         /** Sets [SKNode.isHidden] to `false`, instantly. */
         public fun unhide(): SKAction = SKAction(Duration.ZERO, SKActionKind.Unhide)
 
-        /** No-op on nodes other than [SKSpriteNode]. */
+        /**
+         * Animates the `color` and `colorBlendFactor` of an [SKSpriteNode] or [SKLabelNode]
+         * (Apple colorizes both). No-op on other nodes.
+         */
         public fun colorize(
             color: Int,
             colorBlendFactor: Float,
@@ -246,8 +304,8 @@ public class SKAction internal constructor(
         ): SKAction = SKAction(duration, SKActionKind.Colorize(color, colorBlendFactor))
 
         /**
-         * Animates [SKSpriteNode.colorBlendFactor] only, leaving [SKSpriteNode.color] unchanged.
-         * No-op on other nodes.
+         * Animates `colorBlendFactor` only, leaving `color` unchanged, on an [SKSpriteNode] or
+         * [SKLabelNode]. No-op on other nodes.
          */
         public fun colorize(
             colorBlendFactor: Float,
@@ -258,22 +316,14 @@ public class SKAction internal constructor(
         public fun wait(duration: Duration): SKAction = SKAction(duration, SKActionKind.Wait)
 
         /**
-         * Waits a random duration in `[duration - range/2, duration + range/2]`.
-         *
-         * Deviation: the random duration is picked once, when this action is created. Apple
-         * re-randomizes on every run of a reused action instance (e.g. inside a
-         * [repeatForever]); this library doesn't, for simplicity — see
-         * `docs/API_COMPATIBILITY.md`.
+         * Waits a random duration in `[duration - range/2, duration + range/2]` (never below zero),
+         * drawn afresh every time the action runs — each run of a [repeat], and each node it runs
+         * on — as Apple's does. Its [SKAction.duration] reads as [duration].
          */
         public fun wait(
             duration: Duration,
             withRange: Duration,
-        ): SKAction {
-            val halfRangeNanos = withRange.inWholeNanoseconds / 2
-            val jitterNanos = if (halfRangeNanos > 0) Random.nextLong(-halfRangeNanos, halfRangeNanos + 1) else 0L
-            val resolvedNanos = (duration.inWholeNanoseconds + jitterNanos).coerceAtLeast(0L)
-            return SKAction(resolvedNanos.nanoseconds, SKActionKind.Wait)
-        }
+        ): SKAction = SKAction(duration, SKActionKind.WaitRange(withRange))
 
         /**
          * Sets an [SKSpriteNode]'s [SKSpriteNode.texture] to [texture], instantly — Apple's
@@ -299,6 +349,142 @@ public class SKAction internal constructor(
             factor: Float,
             duration: Duration,
         ): SKAction = SKAction(duration, SKActionKind.SpeedBy(factor))
+
+        /**
+         * Pushes the node's [SKNode.physicsBody] with [force], as [SKPhysicsBody.applyForce] would
+         * for [duration] — Apple's `applyForce(_:duration:)`. As Apple's does (verified on iOS/tvOS
+         * simulators), it changes the body's velocity as each frame's actions run, by the force
+         * times [duration] times how far the action's eased progress moved that frame, so a
+         * [timingMode] shapes how the push builds up. [reversed] pushes the same way again, as
+         * Apple's does. No-op on a node without a body.
+         */
+        public fun applyForce(
+            force: Vector2,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ApplyForce(force, null))
+
+        /**
+         * [applyForce] at [at], a point in scene coordinates — Apple's
+         * `applyForce(_:at:duration:)`. A point off the body's center of mass also turns it, as
+         * [SKPhysicsBody.applyForce] at a point does.
+         */
+        public fun applyForce(
+            force: Vector2,
+            at: Vector2,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ApplyForce(force, at))
+
+        /**
+         * Turns the node's [SKNode.physicsBody] with [torque] for [duration], applied frame by
+         * frame as [applyForce] applies a force — Apple's `applyTorque(_:duration:)`.
+         */
+        public fun applyTorque(
+            torque: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ApplyTorque(torque))
+
+        /**
+         * Applies [impulse] to the node's [SKNode.physicsBody], spread over [duration] by the
+         * action's eased progress — Apple's `applyImpulse(_:duration:)`. A zero [duration] applies
+         * nothing, as on Apple. [reversed] pushes the same way again, as Apple's does.
+         */
+        public fun applyImpulse(
+            impulse: Vector2,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ApplyImpulse(impulse, null))
+
+        /**
+         * [applyImpulse] at [at], a point in scene coordinates — Apple's
+         * `applyImpulse(_:at:duration:)`. A point off the body's center of mass also turns it.
+         */
+        public fun applyImpulse(
+            impulse: Vector2,
+            at: Vector2,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ApplyImpulse(impulse, at))
+
+        /**
+         * Applies the angular [impulse] to the node's [SKNode.physicsBody], spread over [duration]
+         * as [applyImpulse] spreads its own — Apple's `applyAngularImpulse(_:duration:)`.
+         */
+        public fun applyAngularImpulse(
+            impulse: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ApplyAngularImpulse(impulse))
+
+        /**
+         * Changes the node's [SKPhysicsBody.mass] to [mass] over [duration] — Apple's
+         * `changeMass(to:duration:)`. Like setting [SKPhysicsBody.mass], it changes the body's
+         * density. Renamed, like [fadeAlphaTo], so it doesn't collide with [changeMassBy]. Its
+         * [reversed] does nothing (Apple's traps). Apple traps on a mass of `0` or less, too.
+         */
+        public fun changeMassTo(
+            mass: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ChangeMass(mass, relative = false))
+
+        /** Adds [delta] to the node's [SKPhysicsBody.mass] over [duration] — Apple's `changeMass(by:duration:)`. */
+        public fun changeMassBy(
+            delta: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ChangeMass(delta, relative = true))
+
+        /**
+         * Changes the node's [SKPhysicsBody.charge] to [charge] over [duration] — Apple's
+         * `changeCharge(to:duration:)`. Its [reversed] does nothing, as Apple's does.
+         */
+        public fun changeChargeTo(
+            charge: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ChangeCharge(charge, relative = false))
+
+        /**
+         * Adds [delta] to the node's [SKPhysicsBody.charge] over [duration] — Apple's
+         * `changeCharge(by:duration:)`. Its [reversed] does nothing, as Apple's does.
+         */
+        public fun changeChargeBy(
+            delta: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.ChangeCharge(delta, relative = true))
+
+        /**
+         * Changes an [SKFieldNode]'s [SKFieldNode.strength] to [strength] over [duration] —
+         * Apple's `strength(to:duration:)`. Its [reversed] does nothing, as Apple's does. No-op on
+         * other nodes.
+         */
+        public fun strengthTo(
+            strength: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.StrengthTo(strength))
+
+        /**
+         * Multiplies an [SKFieldNode]'s [SKFieldNode.strength] by [factor] over [duration] —
+         * Apple's `strength(by:duration:)`, which is multiplicative (verified on iOS/tvOS
+         * simulators). [reversed] divides by it. No-op on other nodes.
+         */
+        public fun strengthBy(
+            factor: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.StrengthBy(factor))
+
+        /**
+         * Apple's `falloff(to:duration:)`, which leaves [SKFieldNode.falloff] as it is on every
+         * field kind and never finishes — even with a zero [duration], or on a node that isn't a
+         * field — so a [sequence] or [group] holding it never finishes either (verified on
+         * iOS/tvOS simulators). This one does the same. Set [SKFieldNode.falloff] directly instead.
+         */
+        @Suppress("UnusedParameter") // kept for Apple's signature; Apple ignores it too
+        public fun falloffTo(
+            falloff: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.Falloff)
+
+        /** Apple's `falloff(by:duration:)`, which, like [falloffTo], changes nothing and never finishes. */
+        @Suppress("UnusedParameter") // kept for Apple's signature; Apple ignores it too
+        public fun falloffBy(
+            factor: Float,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.Falloff)
 
         /** Runs [block] once, taking no time. */
         public fun run(block: () -> Unit): SKAction = SKAction(Duration.ZERO, SKActionKind.RunBlock(block))

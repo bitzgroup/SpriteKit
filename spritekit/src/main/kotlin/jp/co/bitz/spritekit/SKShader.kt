@@ -7,13 +7,15 @@ package jp.co.bitz.spritekit
  * loss" section.
  *
  * [compiledSource] additionally tracks *which* [SKShader.source] string was last compiled into
- * [program] — [SKShader.source] is a mutable `var`, and this lets the renderer recompile on an
- * in-place edit, not just after `EGLContext` loss.
+ * [binding] — [SKShader.source] is a mutable `var`, and this lets the renderer recompile on an
+ * in-place edit, not just after `EGLContext` loss. [masked] is the same for the variant the
+ * renderer draws under an [SKCropNode].
  */
 internal class SKShaderGpuState {
-    var program: Int = 0
+    var binding: SKProgramBinding? = null
     var uploadedGeneration: Int = -1
     var compiledSource: String? = null
+    var compiledDeclarations: List<Pair<String, String>>? = null
 
     /**
      * `true` once [compiledSource] has been attempted and failed to compile/link (bad GLSL) —
@@ -22,36 +24,40 @@ internal class SKShaderGpuState {
      * actually edited again.
      */
     var compileFailed: Boolean = false
-    var positionAttrib: Int = 0
-    var texCoordAttrib: Int = 0
-    var colorAttrib: Int = 0
-    var mvpUniform: Int = 0
-    var textureUniform: Int = 0
+
+    val masked: SKShaderGpuState by lazy { SKShaderGpuState() }
 }
 
 /**
- * A custom GLSL ES fragment shader, set on [SKSpriteNode.shader] — mirrors Apple's `SKShader`.
+ * A custom GLSL ES fragment shader — mirrors Apple's `SKShader`. Set it on [SKSpriteNode.shader],
+ * [SKShapeNode.fillShader]/[SKShapeNode.strokeShader] or [SKEmitterNode.shader].
  *
- * Deviation: Apple's shader-modifier snippet system — which auto-injects built-in symbols
- * (`u_time`, `v_tex_coord`, `SKDefaultShading()`, ...) into a per-node-type template — isn't
- * publicly specified beyond its observable effect, so this port doesn't attempt to reproduce it;
- * see `docs/ROADMAP.md`'s Phase 13 scope. Instead, [source] is a *complete* GLSL ES fragment
- * shader (a whole `void main() { ... }`), compiled in place of the renderer's own default
- * fragment shader against the same varyings/uniforms it already provides:
+ * [source] is a fragment shader's `void main()` writing `gl_FragColor`, written as for Apple: it can
+ * use Apple's built-in symbols without declaring them, as recorded on iOS/tvOS simulators:
  * ```glsl
- * varying vec2 v_TexCoord;      // the node's texture coordinate
- * varying vec4 v_Color;         // the node's accumulated tint/alpha
- * uniform sampler2D u_Texture;  // the node's own texture (a 1x1 opaque white if it has none)
+ * uniform sampler2D u_texture;  // the node's texture (opaque white if it has none), premultiplied
+ * varying vec2 v_tex_coord;     // where in it, growing right and up from its bottom left
+ * varying vec4 v_color_mix;     // the node's color, blend factor and alpha, premultiplied
+ * uniform float u_time;         // seconds, counting up while the view draws
+ * uniform float u_path_length;  // a stroke shader's path length (0 for a fill)
+ * varying float v_path_distance; // how far along that path the pixel is, from its start
+ * vec4 SKDefaultShading();      // the color the node would draw without a shader
  * ```
- * plus every [SKUniform] in [uniforms], each bound under its own [SKUniform.name] — a
- * [SKUniformValue.TextureValue] is bound to its own texture unit (`u_Texture` always keeps unit
- * `0`). Only [SKSpriteNode] exposes a `shader` property in this port — Apple's
- * `SKShapeNode`/`SKEmitterNode`/`SKScene`-level shaders are deferred; see
- * `docs/API_COMPATIBILITY.md`.
+ * The color written is drawn as is — premultiplied, and not multiplied by the node's alpha again.
+ * A sprite's `v_tex_coord` is in its whole texture's space even for a sub-texture; a fill's spans
+ * its bounding box. Each of [uniforms] is bound under its own [SKUniform.name], and each of
+ * [attributes] reads, under its name, the drawing node's value for it; as on Apple, the source
+ * needn't declare either (a declaration of its own is kept). Source written for this
+ * library's own names instead (declaring `varying vec2 v_TexCoord`, `varying vec4 v_Color` and
+ * `uniform sampler2D u_Texture`, the same values) works too.
+ *
+ * The built-in symbols are macros for names starting with `sk_`, which a source can't use itself.
+ * A shader that fails to compile draws the node as if it had none, as on Apple.
  */
 public class SKShader(
     public var source: String,
-    public val uniforms: MutableList<SKUniform> = mutableListOf(),
+    public var uniforms: MutableList<SKUniform> = mutableListOf(),
+    public var attributes: MutableList<SKAttribute> = mutableListOf(),
 ) {
     internal val gpuState = SKShaderGpuState()
 
@@ -66,8 +72,8 @@ public class SKShader(
 
     public companion object {
         /**
-         * A built-in example shader (Phase 13's "one trivial example demonstrating the extension
-         * point" — see `docs/ROADMAP.md`): blends each pixel between its own color and its
+         * A built-in example shader demonstrating the [SKShader] extension point:
+         * blends each pixel between its own color and its
          * grayscale luminance (standard NTSC luma weights), by [intensity] — `0` leaves the
          * texture untouched, `1` is fully grayscale. [intensity] is exposed as a live-adjustable
          * `"u_Intensity"` [SKUniform] on the returned shader (`shader.uniformNamed("u_Intensity")`).
@@ -81,13 +87,9 @@ public class SKShader(
 }
 
 private const val GRAYSCALE_FRAGMENT_SOURCE = """
-    precision mediump float;
-    uniform sampler2D u_Texture;
     uniform float u_Intensity;
-    varying vec2 v_TexCoord;
-    varying vec4 v_Color;
     void main() {
-        vec4 texColor = texture2D(u_Texture, v_TexCoord) * v_Color;
+        vec4 texColor = SKDefaultShading();
         float luma = dot(texColor.rgb, vec3(0.299, 0.587, 0.114));
         gl_FragColor = vec4(mix(texColor.rgb, vec3(luma), u_Intensity), texColor.a);
     }

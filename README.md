@@ -43,25 +43,32 @@ which follows the same porting philosophy for Apple's GameplayKit.
 
 ## Status
 
-This project is under active development. Phase 0 (project scaffolding), Phase 1 (threading & view
-foundation), Phase 2 (scene graph core — `SKNode`/`SKScene`), Phase 3 (textures & sprite rendering
-— `SKTexture`, `SKTextureAtlas`, `SKSpriteNode`), Phase 4 (shapes & labels — `SKShapeNode`,
-`SKLabelNode`), Phase 5 (actions — `SKAction`), Phase 6 (camera, effects, crop, constraints —
-`SKCameraNode`, `SKEffectNode`, `SKCropNode`, `SKConstraint`), Phase 7 (physics —
-`SKPhysicsWorld`/`SKPhysicsBody`, `SKPhysicsContact`/`SKPhysicsContactDelegate`, the
-`SKPhysicsJoint` family, and `SKFieldNode`), Phase 8 (particles — `SKEmitterNode`,
-`SKKeyframeSequence`), Phase 9 (tile maps — `SKTileSet`/`SKTileGroup`/`SKTileGroupRule`/
-`SKTileDefinition`/`SKTileMapNode`), Phase 10 (input — `SKNode` touch dispatch), Phase 11
-(transitions — `SKTransition`, `SKView.presentScene(_:transition:)`), Phase 12 (audio —
-`SKAudioNode`, the `play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/`playSoundFileNamed`
-`SKAction`s), Phase 13 (shaders — `SKShader`/`SKUniform` on `SKSpriteNode`, plus the built-in
-`SKShader.grayscale` example), and Phase 14 (documentation — full public-API KDoc coverage,
-`docs/API_COMPATIBILITY.md`, and this README's [Usage](#usage) section), and Phase 15 (hexagonal
-tile maps — `SKTileSetType`) are complete. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full
-phased plan and progress checklist. A later audit against Apple's SpriteKit recorded the API still
-missing in [`docs/PARITY_GAP_PLAN.md`](docs/PARITY_GAP_PLAN.md), with the plan for closing it; its
-first items (remote/game-controller `presses*` input, point queries and view ↔ scene coordinate
-conversion, `SKView.isPaused`/`scene`) have landed.
+This project is under active development. Implemented so far:
+
+- **Scene graph and view:** `SKView` (and a Compose wrapper), `SKNode`/`SKScene`, threading
+- **Rendering:** `SKTexture` (including raw-pixel and noise textures), `SKMutableTexture`,
+  `SKTextureAtlas`, `SKSpriteNode`, `SKShapeNode`, `SKLabelNode`
+- **Actions:** `SKAction`
+- **Camera, effects, and constraints:** `SKCameraNode`, `SKEffectNode`, `SKCropNode`,
+  `SKConstraint`
+- **Physics:** `SKPhysicsWorld`/`SKPhysicsBody`, `SKPhysicsContact`/`SKPhysicsContactDelegate`, the
+  `SKPhysicsJoint` family, texture-traced bodies, and `SKFieldNode`
+- **Particles:** `SKEmitterNode`, `SKKeyframeSequence`
+- **Tile maps:** `SKTileSet`/`SKTileGroup`/`SKTileGroupRule`/`SKTileDefinition`/`SKTileMapNode`,
+  including hexagonal tile sets (`SKTileSetType`)
+- **Input:** `SKNode` touch dispatch, remote/game-controller `presses*` input, node focus
+  (`focusBehavior`), point queries, and view ↔ scene coordinate conversion
+- **Transitions:** `SKTransition`, `SKView.presentScene(_:transition:)`
+- **Audio:** `SKAudioNode` (positional, with `SKScene.listener`), the `play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/
+  `playSoundFileNamed` `SKAction`s
+- **Shaders:** `SKShader`/`SKUniform`/`SKAttribute` on sprites, shapes, emitters and effect nodes
+  (scenes included), with Apple's built-in shader symbols, plus the built-in `SKShader.grayscale`
+  example
+
+Every public API has KDoc, and known differences from Apple's SpriteKit are recorded in
+[`docs/API_COMPATIBILITY.md`](docs/API_COMPATIBILITY.md). API still missing is listed in
+[`docs/PARITY_GAP_PLAN.md`](docs/PARITY_GAP_PLAN.md), with the plan for closing it; see
+[`docs/ROADMAP.md`](docs/ROADMAP.md) for the full development plan.
 
 ## Requirements
 
@@ -77,7 +84,8 @@ conversion, `SKView.isPaused`/`scene`) have landed.
 ./gradlew detekt            # static analysis
 ```
 
-See [`CLAUDE.md`](CLAUDE.md) for the full command reference and project structure.
+See [`CLAUDE.md`](CLAUDE.md) for the full command reference and project structure, and
+[`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
 
 ## Usage
 
@@ -177,7 +185,7 @@ out that same map as regular hexagons instead of a grid — `centerOfTile`/`tile
 `tileRowIndex` and automapping all follow suit; see `docs/API_COMPATIBILITY.md` for the exact
 offset-coordinate convention.
 
-### Camera and crop
+### Camera, crop, and effects
 
 ```kotlin
 val camera = SKCameraNode()
@@ -185,8 +193,13 @@ scene.addChild(camera)
 scene.camera = camera
 camera.run(SKAction.moveTo(player.position, duration = 0.3.seconds))
 
-val mask = SKShapeNode(path = viewportPath)
-val cropped = SKCropNode(maskNode = mask).apply { addChild(mask) }
+// Children show only where the mask draws: a sprite wherever it's visible, a shape by its alpha.
+val cropped = SKCropNode(maskNode = SKShapeNode(path = viewportPath).apply { fillColor = Color.WHITE })
+
+// Children drawn as one image: overlapping parts fade together, not through each other.
+val ghost = SKEffectNode().apply { alpha = 0.5f }
+ghost.addChild(body)
+ghost.addChild(cape)
 ```
 
 ### Constraints
@@ -253,8 +266,21 @@ ship.run(SKAction.playSoundFileNamed("laser.wav", waitForCompletion = false))
 
 ### Shaders
 
+Apple's shader source works unchanged, built-in symbols and all:
+
 ```kotlin
 ship.shader = SKShader.grayscale(intensity = 0.6f)
+
+val pulse =
+    SKShader(
+        """
+        void main() {
+            vec4 color = SKDefaultShading();
+            gl_FragColor = color * (0.75 + 0.25 * sin(u_time * 4.0));
+        }
+        """,
+    )
+outline.strokeShader = pulse
 ```
 
 ## Usage as a git submodule

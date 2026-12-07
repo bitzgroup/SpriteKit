@@ -4,8 +4,7 @@ package jp.co.bitz.spritekit
  * Describes two [SKPhysicsBody]s touching — mirrors Apple's `SKPhysicsContact`. Delivered to
  * [SKPhysicsWorld.contactDelegate] by the physics simulation; never constructed directly.
  *
- * [collisionImpulse] is always `0` — this port doesn't thread the resolved impulse magnitude back
- * out to the notification path; see `docs/API_COMPATIBILITY.md`.
+ * See `docs/API_COMPATIBILITY.md` for how [collisionImpulse] matches Apple's.
  */
 public class SKPhysicsContact internal constructor(
     /** One of the two touching bodies. Order is arbitrary — not necessarily the order either was added to the world. */
@@ -16,6 +15,16 @@ public class SKPhysicsContact internal constructor(
     public val contactPoint: Vector2,
     /** The contact surface's normal at [contactPoint], in world space, pointing from [bodyA] towards [bodyB]. */
     public val contactNormal: Vector2,
+    /**
+     * How hard the bodies struck each other, as on Apple (recorded on iOS/tvOS simulators, since
+     * 0.5.0): the impulse the collision pushed them apart with along [contactNormal] at their
+     * first point of contact, in kilograms times points per second — a body's mass times the
+     * change in its speed along the normal, at that point. Friction doesn't count. Bodies that
+     * touch at two points, such as a box landing flat, share the push between them, so it's about
+     * half the whole. `didEnd` reports the last impulse the bodies exchanged while touching. A
+     * pair that doesn't collide reports `0`, where Apple's reports an unrelated number. See
+     * `docs/API_COMPATIBILITY.md`.
+     */
     public val collisionImpulse: Float,
 )
 

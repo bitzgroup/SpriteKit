@@ -319,23 +319,55 @@ class SKNodeTest {
     }
 
     @Test
-    fun `calculateAccumulatedFrame unions children`() {
+    fun `calculateAccumulatedFrame unions children's frames that have an area`() {
+        // Apple: a plain node at the origin with a 20x20 sprite child at (100, 100) has the
+        // accumulated frame (90, 90, 20, 20) — the node's own position isn't part of it.
         val parent = SKNode()
+        parent.addChild(SKSpriteNode(size = Vector2(20f, 20f)).apply { position = Vector2(100f, 100f) })
         parent.addChild(SKNode().apply { position = Vector2(-10f, 0f) })
-        parent.addChild(SKNode().apply { position = Vector2(10f, 5f) })
 
-        val frame = parent.calculateAccumulatedFrame()
-
-        assertEquals(Rect(-10f, 0f, 10f, 5f), frame)
+        assertEquals(Rect(90f, 90f, 110f, 110f), parent.calculateAccumulatedFrame())
     }
 
     @Test
-    fun `calculateAccumulatedFrame on a rootless node skips its own transform`() {
-        val node = FixedBoundsNode(Rect(-1f, -1f, 1f, 1f)).apply { position = Vector2(100f, 100f) }
+    fun `calculateAccumulatedFrame without any area is a degenerate rect at the node's position`() {
+        // Apple: a node at (3, 4) with empty children at (-10, 0) and (10, 5) has the frame (3, 4, 0, 0).
+        val parent = SKNode().apply { position = Vector2(3f, 4f) }
+        parent.addChild(SKNode().apply { position = Vector2(-10f, 0f) })
+        parent.addChild(SKNode().apply { position = Vector2(10f, 5f) })
 
-        val frame = node.calculateAccumulatedFrame()
+        assertEquals(Rect(3f, 4f, 3f, 4f), parent.calculateAccumulatedFrame())
+    }
 
-        assertEquals(Rect(-1f, -1f, 1f, 1f), frame) // position not applied: no parent space to project into
+    @Test
+    fun `calculateAccumulatedFrame passes through empty nodes and includes hidden ones`() {
+        // Apple: (50, 50) > (10, 10) > a 4x4 sprite at (20, 20) has the frame (78, 78, 4, 4).
+        val outer = SKNode().apply { position = Vector2(50f, 50f) }
+        val inner = SKNode().apply { position = Vector2(10f, 10f) }
+        outer.addChild(inner)
+        inner.addChild(SKSpriteNode(size = Vector2(4f, 4f)).apply { position = Vector2(20f, 20f) })
+        inner.isHidden = true
+
+        assertEquals(Rect(78f, 78f, 82f, 82f), outer.calculateAccumulatedFrame())
+    }
+
+    @Test
+    fun `calculateAccumulatedFrame and frame on a rootless node apply its own transform`() {
+        // Apple: a parentless 40x20 node at (30, 40), rotated a quarter turn with xScale 1.5,
+        // has the accumulated frame (20, 10, 20, 60).
+        val node =
+            FixedBoundsNode(Rect(-20f, -10f, 20f, 10f)).apply {
+                position = Vector2(30f, 40f)
+                zRotation = (PI / 2).toFloat()
+                xScale = 1.5f
+            }
+
+        for (frame in listOf(node.calculateAccumulatedFrame(), node.frame)) {
+            assertEquals(20f, frame.left, 1e-4f)
+            assertEquals(10f, frame.top, 1e-4f)
+            assertEquals(40f, frame.right, 1e-4f)
+            assertEquals(70f, frame.bottom, 1e-4f)
+        }
     }
 
     @Test

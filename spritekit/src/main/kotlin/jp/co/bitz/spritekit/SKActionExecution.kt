@@ -3,7 +3,9 @@ package jp.co.bitz.spritekit
 import android.graphics.PathMeasure
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * Per-run state for a currently-executing [SKAction] (or a nested sub-action within a
@@ -18,6 +20,9 @@ internal class SKActionState(val action: SKAction) {
     var childState: SKActionState? = null
     var childStates: List<SKActionState>? = null
     var repeatCount: Int = 0
+
+    /** How much of its eased progress a physics action has already applied. */
+    var appliedProgress: Float = 0f
 
     /** Returns the value captured on the first call for this state; ignores [current] on later calls. */
     @Suppress("UNCHECKED_CAST")
@@ -90,14 +95,15 @@ private fun stepGroup(
 ): Duration? {
     val childStates = state.childStates ?: kind.actions.map { SKActionState(it) }.also { state.childStates = it }
     var allFinished = true
+    var leftover = availableTime
     for (childState in childStates) {
         if (childState.finished) continue
-        if (stepAction(childState, node, availableTime) == null) allFinished = false
+        val childLeftover = stepAction(childState, node, availableTime)
+        if (childLeftover == null) allFinished = false else leftover = minOf(leftover, childLeftover)
     }
-    // Children can finish at different points within `availableTime`; this library doesn't track
-    // each one's exact leftover, so a group inside a sequence always consumes its full time
-    // budget once every child is done, rather than passing an exact remainder onward.
-    return if (allFinished) Duration.ZERO else null
+    // The group ends when its last child does, handing on the time that child didn't need, as
+    // Apple's does (verified on iOS/tvOS simulators).
+    return if (allFinished) leftover else null
 }
 
 private fun stepRepeat(
@@ -134,7 +140,7 @@ private fun stepRepeat(
     return if (finished) remaining else null
 }
 
-// Early returns cover PlaySoundFileNamed's special (non-duration-based) path and the
+// Early returns cover PlaySoundFileNamed's and Falloff's special (non-duration-based) paths and the
 // zero-duration instant-effect case, ahead of the normal progress-based path below.
 @Suppress("ReturnCount")
 private fun stepLeaf(
@@ -145,7 +151,15 @@ private fun stepLeaf(
     val action = state.action
     val kind = action.kind
     if (kind is SKActionKind.PlaySoundFileNamed) return stepPlaySound(state, kind, availableTime)
-    val duration = action.duration
+    if (kind is SKActionKind.Falloff) return null // never finishes, as on Apple
+    val duration =
+        if (kind is SKActionKind.WaitRange) {
+            state.captureOnce {
+                randomWait(action.duration, kind.range)
+            }
+        } else {
+            action.duration
+        }
     if (duration <= Duration.ZERO) {
         applyLeafEffect(state, action.kind, node, progress = 1f, elapsed = Duration.ZERO)
         return availableTime
@@ -187,6 +201,7 @@ private fun applyLeafEffect(
     elapsed: Duration,
 ) {
     if (applyTransformEffect(state, kind, node, progress)) return
+    if (applyPhysicsEffect(state, kind, node, progress)) return
     when (kind) {
         is SKActionKind.Follow -> applyFollow(state, kind, node, progress)
         is SKActionKind.FadeAlphaTo -> {
@@ -203,7 +218,7 @@ private fun applyLeafEffect(
         is SKActionKind.RunBlock -> kind.block()
         is SKActionKind.RunOnChild -> node.childNode(kind.childName)?.run(kind.action)
         is SKActionKind.RemoveFromParent -> node.removeFromParent()
-        is SKActionKind.Wait -> Unit
+        is SKActionKind.Wait, is SKActionKind.WaitRange -> Unit
         is SKActionKind.Custom -> kind.block(node, elapsed)
         is SKActionKind.Animate -> applyAnimate(state, kind, node, elapsed)
         is SKActionKind.Play -> (node as? SKAudioNode)?.play()
@@ -270,6 +285,7 @@ private fun applyTransformEffect(
             // Interpolated back from the target, so the rotation ends exactly on it, as Apple's does.
             node.zRotation = kind.angle - delta * (1f - progress)
         }
+        is SKActionKind.Reach -> applyReach(state, kind, node, progress)
         is SKActionKind.RotateBy -> {
             val from = state.captureOnce { node.zRotation }
             node.zRotation = from + kind.delta * progress
@@ -399,12 +415,28 @@ private fun applyColorize(
     node: SKNode,
     progress: Float,
 ) {
-    val sprite = node as? SKSpriteNode ?: return
-    val from = state.captureOnce { sprite.color to sprite.colorBlendFactor }
+    val from =
+        state.captureOnce {
+            when (node) {
+                is SKSpriteNode -> node.color to node.colorBlendFactor
+                is SKLabelNode -> node.color to node.colorBlendFactor
+                else -> null
+            }
+        } ?: return
     val (fromColor, fromBlend) = from
-    sprite.color = lerpColor(fromColor, kind.color ?: fromColor, progress)
+    val color = lerpColor(fromColor, kind.color ?: fromColor, progress)
     val targetBlend = kind.colorBlendFactor ?: fromBlend
-    sprite.colorBlendFactor = fromBlend + (targetBlend - fromBlend) * progress
+    val blend = fromBlend + (targetBlend - fromBlend) * progress
+    when (node) {
+        is SKSpriteNode -> {
+            node.color = color
+            node.colorBlendFactor = blend
+        }
+        is SKLabelNode -> {
+            node.color = color
+            node.colorBlendFactor = blend
+        }
+    }
 }
 
 private fun applyAnimate(
@@ -454,3 +486,44 @@ internal fun shortestAngleDelta(
 }
 
 private const val MAX_REPEAT_ITERATIONS_PER_STEP = 10_000
+
+/** A duration drawn evenly from `[duration - range/2, duration + range/2]`, never below zero. */
+private fun randomWait(
+    duration: Duration,
+    range: Duration,
+): Duration {
+    val halfRangeNanos = range.inWholeNanoseconds / 2
+    val jitterNanos = if (halfRangeNanos > 0) Random.nextLong(-halfRangeNanos, halfRangeNanos + 1) else 0L
+    return (duration.inWholeNanoseconds + jitterNanos).coerceAtLeast(0L).nanoseconds
+}
+
+/** The joints a reach turns, and the rotations it turns them from and to. */
+private class SKReachPlan(
+    val joints: List<SKNode>,
+    val from: FloatArray,
+    val to: FloatArray,
+)
+
+/** Solves the pose once, when the action starts, then turns each joint linearly toward it. */
+private fun applyReach(
+    state: SKActionState,
+    kind: SKActionKind.Reach,
+    node: SKNode,
+    progress: Float,
+) {
+    val plan =
+        state.captureOnce {
+            val joints = reachJoints(node, kind.rootNode)
+            val from = FloatArray(joints.size) { joints[it].zRotation }
+            if (joints.isEmpty()) {
+                SKReachPlan(joints, from, from)
+            } else {
+                val target = kind.targetNode?.let(::reachTargetPosition) ?: kind.target ?: Vector2.Zero
+                SKReachPlan(joints, from, solveReach(reachChain(joints, node), from, target))
+            }
+        }
+    for (i in plan.joints.indices) {
+        plan.joints[i].zRotation =
+            if (progress >= 1f) plan.to[i] else plan.from[i] + (plan.to[i] - plan.from[i]) * progress
+    }
+}

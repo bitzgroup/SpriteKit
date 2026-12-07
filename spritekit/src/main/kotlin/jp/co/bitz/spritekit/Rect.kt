@@ -22,6 +22,9 @@ public data class Rect(
     /** The rectangle's vertical extent (`bottom - top`) — Apple's `CGRect.height`. */
     public val height: Float get() = bottom - top
 
+    /** Whether this rectangle has an area: both its [width] and [height] above `0` (Apple's `!CGRect.isEmpty`). */
+    internal val hasArea: Boolean get() = width > 0f && height > 0f
+
     /** The smallest [Rect] containing both this rectangle and [other]. */
     public fun union(other: Rect): Rect =
         Rect(

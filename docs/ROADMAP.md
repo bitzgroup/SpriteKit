@@ -23,7 +23,8 @@ rather than a literal Obj-C/Swift-to-Kotlin transliteration — the same princip
   `kotlin.time.Duration` where the API takes a duration rather than an absolute timestamp.
 - Prefer Kotlin constructs where they fit naturally: data classes, sealed classes/interfaces,
   extension functions, named/default arguments, property syntax over getter/setter methods.
-- No `NSPredicate`/`NSCopying`/`NSCoding` equivalents — see `docs/API_COMPATIBILITY.md`.
+- No `NSPredicate`/`NSCopying`/`NSCoding` equivalents (nodes alone have an explicit `copy()`) — see
+  `docs/API_COMPATIBILITY.md`.
 - Class/member names follow SpriteKit naming (e.g. `SKNode`, `SKAction`, `SKPhysicsBody`) for
   discoverability by developers coming from Apple's docs; internals and supporting APIs use
   standard Kotlin conventions.
@@ -99,6 +100,8 @@ built on. See `docs/ARCHITECTURE.md` for the full design.*
       Phase 3)
 - [x] Classic-View lifecycle: `SKView.onPause()`/`onResume()`, callable from `Activity`/`Fragment`
       callbacks (plain `GLSurfaceView.onPause`/`onResume` + `scene.isPaused`)
+- [x] `SKView.preferredFramesPerSecond` — added later (`PARITY_GAP_PLAN.md` V3): the nearest
+      whole fraction of the display rate, driven by a `Choreographer` callback below full rate
 - [x] `:spritekit-compose` module — `@Composable fun SKView(scene, modifier, state)` via
       `AndroidView(factory = { context -> SKView(context) })`, `rememberSKViewState()` delegating
       to the wrapped `SKView`'s bridge utilities, and a `DisposableEffect` on `LocalLifecycleOwner`
@@ -161,8 +164,8 @@ built on. See `docs/ARCHITECTURE.md` for the full design.*
       sprites and labels (both still just textured quads) in one draw list — needed because all
       three node types must sort together, not as separate draw passes
 - [x] `SKShapeNode` — `path` (an `android.graphics.Path`, this library's `CGPath` stand-in),
-      `strokeColor`/`fillColor`/`lineWidth`/`glowWidth` (stored, not rendered — see
-      `docs/API_COMPATIBILITY.md`). Fill via ear-clipping triangulation (`triangulateFill`),
+      `strokeColor`/`fillColor`/`lineWidth`/`glowWidth` (`glowWidth` stored, not rendered, at
+      the time; drawn since — see `docs/API_COMPATIBILITY.md`). Fill via ear-clipping triangulation (`triangulateFill`),
       stroke via a per-segment quad ribbon (`triangulateStroke`) — both pure Kotlin and
       unit-tested; flattening the `Path`'s curves into line segments first (`flattenPath`, via
       `PathMeasure`) is not, for the same Android-API-safety reasons as everything else touching
@@ -180,8 +183,7 @@ built on. See `docs/ARCHITECTURE.md` for the full design.*
       `fadeAlphaTo`/`fadeAlphaBy`, `hide`/`unhide`, `colorize`, `wait`/`wait(withRange:)`, `run`
       (block), `removeFromParent`, `sequence`/`group`/`repeat`/`repeatForever`, `customAction`,
       `animate` (texture list), `reversed()`, `speed`, `timingMode`/`timingFunction`.
-      `run(_:onChildWithName:)` was deferred here and added later (direct children only — see
-      `docs/API_COMPATIBILITY.md`)
+      `run(_:onChildWithName:)` was deferred here and added later (see `docs/API_COMPATIBILITY.md`)
 - [x] `SKAction.follow(_:asOffset:orientToPath:duration:)` / `follow(_:asOffset:orientToPath:speed:)`
       — path-following, added after a host app needed arc motion along a quadratic curve and found
       it missing. Follows only a path's first contour, via
@@ -223,7 +225,8 @@ built on. See `docs/ARCHITECTURE.md` for the full design.*
       to avoid the same Kotlin-overload-resolution collision `SKNode.convertTo`/`convertFrom` hit)
 - [x] `SKRegion` — not implemented; every constraint Apple documents as taking one
       (`SKConstraint.positionX(_:y:)` and friends) actually takes an `SKRange`, so there was
-      nothing in this phase's scope that needed it — see `docs/API_COMPATIBILITY.md`
+      nothing in this phase's scope that needed it. It has been implemented since, for
+      `SKFieldNode.region` (see `docs/PARITY_GAP_PLAN.md` P5)
 - [x] Pure Kotlin, no OpenGL/Android dependency — fully unit-tested (27 new tests: constraint
       math, `SKCameraNode.containsNode`, `Rect.intersection`, and crop-node clip-rect
       propagation/nesting)
@@ -280,7 +283,8 @@ algorithms (steering, noise, Gaussian sampling).
       `didBegin` only on the first touching frame and `didEnd` only once they stop being observed
       touching — including when one body leaves the scene entirely, since it simply stops
       appearing in that frame's observations. `SKPhysicsContact.collisionImpulse` is always `0` —
-      not threaded back from the solver in this port, see `docs/API_COMPATIBILITY.md`. 5 new tests
+      not threaded back from the solver in this port (implemented since; see
+      `docs/PARITY_GAP_PLAN.md` P5). 5 new tests
 - [x] **7c** — `SKPhysicsJoint` family: pin, spring, fixed, sliding, limit. Constructed via
       idiomatic Kotlin constructors (`SKPhysicsJointPin(bodyA, bodyB, anchor)`, etc.) rather than
       Apple's `joint(withBodyA:bodyB:...)` class-method factories; added to a scene's simulation
@@ -300,8 +304,9 @@ algorithms (steering, noise, Gaussian sampling).
       gravity's continuously-growing velocity error and drifted. `SKPhysicsJointFixed` additionally
       re-syncs relative rotation kinematically each step (not via torque). `SKPhysicsJointPin`'s
       angle-limit properties, `SKPhysicsJointSliding`'s axis (fixed in world space, doesn't rotate
-      with either body), and `reactionForce`/`reactionTorque` are simplified/deferred — see
-      `docs/API_COMPATIBILITY.md`. 9 new tests, one per joint kind's core behavior plus world
+      with either body), and `reactionForce`/`reactionTorque` are simplified/deferred (all
+      implemented since, by a joint solver that turns the bodies; see `docs/PARITY_GAP_PLAN.md`
+      P5) — see `docs/API_COMPATIBILITY.md`. 9 new tests, one per joint kind's core behavior plus world
       joint-list management and a defensive "referenced body left the scene" case
 - [x] **7d** — `SKFieldNode`, subset: radial gravity, linear gravity, drag, velocity (noise,
       turbulence, electric, magnetic, spring, vortex, and checkerboard-texture fields deferred —
@@ -318,7 +323,8 @@ algorithms (steering, noise, Gaussian sampling).
       step (matching Apple's documented "sets velocity, not acceleration" behavior), applied after
       the force-based fields so it wins when both affect the same body. `region` isn't implemented
       (every field is unbounded, as if `region` were `null` — this port has no `SKRegion`, the same
-      gap Phase 6 documented for `SKConstraint`) and `isExclusive` is stored but not enforced. 8 new
+      gap Phase 6 documented for `SKConstraint`) and `isExclusive` is stored but not enforced (both
+      implemented since; see `docs/PARITY_GAP_PLAN.md` P5). 8 new
       tests: each field kind's core behavior, `isEnabled`/bitmask gating, and non-dynamic bodies
       being unaffected
 
@@ -410,6 +416,9 @@ algorithms (steering, noise, Gaussian sampling).
       `Cancelled` for that pointer regardless of where it travels afterward (tracked per pointer ID
       in `SKScene.activeTouchTargets`), matching Apple's tracking behavior — not re-hit-tested
       every frame
+- [x] `SKTouch.tapCount`/`timestamp`/`force`/`maximumPossibleForce` — added later
+      (`PARITY_GAP_PLAN.md` I5): Apple's observed tap-count rules with Android's `ViewConfiguration`
+      tap limits, uptime-clock timestamps, and the zero force Apple reports without force sensing
 - [x] Hit-testing via `SKNode.containsLocalPoint` against each candidate's own `localBounds`
       (reusing the same protected property `SKSpriteNode`/`SKTileMapNode`/etc. already override for
       rendering) rather than the full `calculateAccumulatedFrame` (which would also count a node's
@@ -463,7 +472,8 @@ algorithms (steering, noise, Gaussian sampling).
       sounds into `cacheDir` to work around it.) See `docs/API_COMPATIBILITY.md`. `autoplayLooped` (Apple's combined "plays automatically AND
       loops" flag) is driven by a new per-frame `stepAudioNodes(scene)` (mirroring
       `stepEmitters`/`stepTileMaps`), triggering exactly once per node's lifetime. Positional/
-      spatial audio is **out of scope**, same as originally scoped
+      spatial audio was **out of scope** at the time, same as originally scoped; `isPositional`
+      and `SKScene.listener` have been implemented since (see `docs/PARITY_GAP_PLAN.md` U1)
 - [x] `SKAction.play`/`pause`/`stop`/`changeVolume(to:duration:)`/`changePlaybackRate(to:duration:)`
       — no-ops when run on anything but an `SKAudioNode`. Reuses the existing frame-stepped
       `SKAction`/`SKActionExecution` machinery unchanged; `changeVolume`/`changePlaybackRate`
@@ -591,12 +601,12 @@ full parity; see `docs/ARCHITECTURE.md`.
   the advanced shader system
 - `SKWarpGeometry` — mesh warp rendering
 - `SKFieldNode`'s noise/turbulence/electric/magnetic/spring/vortex fields and texture-based
-  (checkerboard) velocity fields — only the radial gravity/linear gravity/drag/velocity subset is
-  implemented (Phase 7d)
-- The shader-modifier snippet injection system and `SKAttribute` per-vertex custom attributes
-- `SKUniform`'s `vector_float3`/`vector_float4`/matrix value types (only `float`/`vector_float2`/
-  `texture` are ported — no SIMD types, see `docs/API_COMPATIBILITY.md`), and `shader` on anything
-  but `SKSpriteNode` (`SKShapeNode`/`SKEmitterNode`/`SKScene`-level shaders)
+  (checkerboard) velocity fields — only the radial gravity/linear gravity/drag/velocity subset was
+  implemented at the time (Phase 7d); every kind has been implemented since (see
+  `docs/PARITY_GAP_PLAN.md` P5)
+- `SKUniform`'s `vector_float3`/`vector_float4`/matrix value types and `SKAttribute`'s matching
+  types (only `float`/`vector_float2`, plus `texture` uniforms, are ported — no SIMD types, see
+  `docs/API_COMPATIBILITY.md`)
 - `SKReferenceNode` file-based scene loading — Apple's `.sks` scene archive format has no Android
   equivalent serialization; could be revisited with a custom Kotlin-serialization-based format
 - Any `GKScene`-style binding to [GameplayKit for Android](https://github.com/bitzgroup/GameplayKit)

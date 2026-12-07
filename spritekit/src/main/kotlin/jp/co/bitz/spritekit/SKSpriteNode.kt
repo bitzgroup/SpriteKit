@@ -24,6 +24,22 @@ public open class SKSpriteNode(
      */
     public constructor(imageNamed: String) : this(SKTexture(imageNamed))
 
+    override fun copy(): SKSpriteNode = copyInto(SKSpriteNode())
+
+    override fun copyState(target: SKNode) {
+        super.copyState(target)
+        if (target !is SKSpriteNode) return
+        target.texture = texture
+        target.color = color
+        target.unscaledSize = unscaledSize
+        target.centerRect = centerRect
+        target.colorBlendFactor = colorBlendFactor
+        target.blendMode = blendMode
+        target.shader = shader
+        target.attributeValues = attributeValues.toMutableMap()
+        target.anchorPoint = anchorPoint
+    }
+
     /** The sprite's size before [xScale]/[yScale] apply — what it draws in its own local space. */
     internal var unscaledSize: Vector2 = size
 
@@ -79,8 +95,9 @@ public open class SKSpriteNode(
 
     /**
      * How much [color] tints [texture]'s own colors, from `0` (texture shows through unmodified,
-     * the default) to `1` (fully replaced by [color]). Untextured sprites always render as a
-     * solid [color] rectangle regardless of this value.
+     * the default) to `1` (each pixel multiplied by [color], its alpha included); values outside
+     * `0..1` are clamped. An untextured sprite always draws as a solid [color] rectangle (alpha
+     * included) whatever this value is, as on Apple (verified on iOS/tvOS simulators).
      */
     public var colorBlendFactor: Float = 0f
 
@@ -92,6 +109,23 @@ public open class SKSpriteNode(
      * shader — `null` (the default) draws normally. See `SKShader.kt`.
      */
     public var shader: SKShader? = null
+
+    /**
+     * This node's values for its shaders' [SKShader.attributes], by [SKAttribute.name] — Apple's
+     * `attributeValues`.
+     */
+    public var attributeValues: MutableMap<String, SKAttributeValue> = mutableMapOf()
+
+    /** Sets this node's [value] for the shader attribute named [forAttribute]. */
+    public fun setValue(
+        value: SKAttributeValue,
+        forAttribute: String,
+    ) {
+        attributeValues[forAttribute] = value
+    }
+
+    /** This node's value for the shader attribute named [forAttributeNamed], or `null` if it has none. */
+    public fun value(forAttributeNamed: String): SKAttributeValue? = attributeValues[forAttributeNamed]
 
     /**
      * The point within [size] (normalized `0..1` on each axis) that [SKNode.position] refers to.

@@ -1,5 +1,6 @@
 package jp.co.bitz.spritekit
 
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.time.Duration
@@ -95,6 +96,7 @@ public open class SKNode {
             }
             value?.node?.physicsBody = null // a body belongs to one node at a time
             value?.node = this
+            value?.attachedScale = Vector2(xScale, yScale)
             field = value
         }
 
@@ -105,11 +107,53 @@ public open class SKNode {
      */
     public var isUserInteractionEnabled: Boolean = false
 
+    /**
+     * How this node takes part in focus — Apple's `focusBehavior`; see [SKNodeFocusBehavior].
+     * Defaults to [SKNodeFocusBehavior.None]. Arrow presses forwarded with
+     * [SKView.forwardKeyEvent] move focus between the scene's focusable nodes.
+     *
+     * @since 0.5.0
+     */
+    public var focusBehavior: SKNodeFocusBehavior = SKNodeFocusBehavior.None
+
+    /**
+     * Whether this node can take focus — Apple's `canBecomeFocused`: `true` exactly when
+     * [focusBehavior] is [SKNodeFocusBehavior.Focusable]. It can still be kept from focus by being
+     * hidden, transparent, obscured or not [isUserInteractionEnabled].
+     *
+     * @since 0.5.0
+     */
+    public open val canBecomeFocused: Boolean get() = focusBehavior == SKNodeFocusBehavior.Focusable
+
+    /**
+     * Whether this node has focus in its scene — Apple's `isFocused`.
+     *
+     * @since 0.5.0
+     */
+    public val isFocused: Boolean get() = scene?.focusedNode === this
+
+    /**
+     * Where focus should go when it's given from this node — Apple's
+     * `preferredFocusEnvironments`. Defaults to this node itself; a node that isn't focusable then
+     * passes focus to its focusable descendant nearest the top left of the scene.
+     *
+     * @since 0.5.0
+     */
+    public open val preferredFocusEnvironments: List<SKNode> get() = listOf(this)
+
     /** This node's parent, or `null` if it's a root (or not yet attached to one). */
     public var parent: SKNode? = null
         private set
 
     private val mutableChildren = mutableListOf<SKNode>()
+
+    /**
+     * When this node was last added to a parent, as a count of additions across every node: a
+     * field node joins its scene when the last link above it is made, which decides which of
+     * several exclusive fields wins (see [SKFieldNode.isExclusive]).
+     */
+    internal var attachOrder: Long = 0L
+        private set
 
     /** This node's direct children, in draw order (see [zPosition] for how they're actually sorted for rendering). */
     public val children: List<SKNode> get() = mutableChildren
@@ -128,6 +172,7 @@ public open class SKNode {
         check(node.parent == null) { "node is already the child of another node" }
         node.parent = this
         node.transformStamp++
+        node.attachOrder = nextAttachOrder.incrementAndGet()
         mutableChildren.add(node)
     }
 
@@ -148,6 +193,7 @@ public open class SKNode {
         check(node.parent == null) { "node is already the child of another node" }
         node.parent = this
         node.transformStamp++
+        node.attachOrder = nextAttachOrder.incrementAndGet()
         mutableChildren.add(index, node)
     }
 
@@ -216,31 +262,29 @@ public open class SKNode {
 
     /**
      * The bounding box containing this node's own content (none, for a plain [SKNode] — see
-     * [localBounds]) and all of its descendants'. Expressed in [parent]'s coordinate system, or —
-     * if this node has no parent — in its own local coordinate system, since there's no parent
-     * space to project into.
+     * [localBounds]) and all of its descendants', hidden ones included. Expressed in [parent]'s
+     * coordinate system: this node's position, scale and rotation apply even when it has no parent.
+     * As on Apple (verified on iOS/tvOS simulators), a frame without area — a node without content,
+     * or a subtree of them — is left out, so a plain [SKNode]'s position isn't part of its
+     * children's box; with nothing but such frames, it's a zero-size rect at this node's position.
      */
     public fun calculateAccumulatedFrame(): Rect {
-        var bounds = localBounds
+        var bounds = localBounds.takeIf { it.hasArea }
         for (child in mutableChildren) {
-            bounds = bounds.union(child.calculateAccumulatedFrame())
+            val frame = child.calculateAccumulatedFrame().takeIf { it.hasArea } ?: continue
+            bounds = bounds?.union(frame) ?: frame
         }
-        parent ?: return bounds
-        return boundingRectOf(corners(bounds).map(::localToParent))
+        return boundingRectOf(corners(bounds ?: localBounds).map(::localToParent))
     }
 
     /**
      * The bounding box of this node's own content (not its children's), in [parent]'s coordinate
      * system — Apple's `frame`. Accounts for this node's position, scale and rotation (a rotated
      * node's frame is the axis-aligned box around it). A plain [SKNode] has a zero-size frame at its
-     * [position]. Without a parent, it's expressed in the node's own local space, like
-     * [calculateAccumulatedFrame].
+     * [position]. Its transform applies even without a parent, like [calculateAccumulatedFrame].
      */
     public val frame: Rect
-        get() {
-            parent ?: return localBounds
-            return boundingRectOf(corners(localBounds).map(::localToParent))
-        }
+        get() = boundingRectOf(corners(localBounds).map(::localToParent))
 
     /**
      * Whether [point], in [parent]'s coordinate system, lies inside this node's
@@ -296,6 +340,67 @@ public open class SKNode {
         runningActions += SKRunningAction(withKey, SKActionState(action), null)
     }
 
+    /**
+     * A copy of this node and everything below it, detached from any parent — Apple's `copy()`, the
+     * way to stamp out a configured prototype. As on Apple (verified on iOS/tvOS simulators):
+     * - every property is copied, and every child is copied the same way, all the way down;
+     * - the [physicsBody] is a new body with the same settings and velocity, attached to the copy;
+     * - [userData] is a new map holding the same values;
+     * - running actions are copied under their keys but start over, from the copy's current state;
+     * - [constraints], textures and shaders are shared, not copied;
+     * - references within the copied subtree point at the copies: a copied scene's
+     *   [SKScene.camera] is the copy of its camera node, a crop node's mask that is also one of its
+     *   descendants is that descendant's copy.
+     *
+     * Each node class overrides this to return its own type. **A subclass of your own** isn't
+     * copied as itself unless it overrides this too (Apple keeps the class, but still drops the
+     * subclass's own stored properties). Override it with [copyInto], passing a new instance, and
+     * copy your own properties after it:
+     *
+     * ```
+     * override fun copy(): Enemy = copyInto(Enemy()).also { it.hitPoints = hitPoints }
+     * ```
+     */
+    public open fun copy(): SKNode = copyInto(SKNode())
+
+    /**
+     * Copies this node's state into [target] — a new instance of this node's own class, from a
+     * [copy] override — then copies this node's children into it, and returns [target]. See [copy].
+     */
+    protected fun <T : SKNode> copyInto(target: T): T {
+        copyState(target)
+        for (child in mutableChildren) target.addChild(child.copy())
+        linkCopiedReferences(this, target)
+        return target
+    }
+
+    /**
+     * Copies this class's own properties (not children) into [target]; each node class overrides
+     * it, calling `super` first. [target] is normally an instance of the same class, but can be of
+     * a superclass when a subclass didn't override [copy], so check its type before casting.
+     */
+    protected open fun copyState(target: SKNode) {
+        target.position = position
+        target.zPosition = zPosition
+        target.zRotation = zRotation
+        target.xScale = xScale
+        target.yScale = yScale
+        target.alpha = alpha
+        target.isHidden = isHidden
+        target.isPaused = isPaused
+        target.speed = speed
+        target.name = name
+        target.isUserInteractionEnabled = isUserInteractionEnabled
+        target.focusBehavior = focusBehavior
+        target.userData = userData?.toMutableMap()
+        target.physicsBody = physicsBody?.copyBody()
+        target.constraints = constraints?.toList()
+        target.reachConstraints = reachConstraints
+        runningActions.mapTo(
+            target.runningActions,
+        ) { SKRunningAction(it.key, SKActionState(it.state.action), it.completion) }
+    }
+
     /** The action currently running under [forKey], or `null` if none is. */
     public fun action(forKey: String): SKAction? = runningActions.firstOrNull { it.key == forKey }?.state?.action
 
@@ -340,6 +445,12 @@ public open class SKNode {
      * simulation. `null` by default.
      */
     public var constraints: List<SKConstraint>? = null
+
+    /**
+     * Limits on the rotation [SKAction.reach] may give this node as a joint — Apple's
+     * `reachConstraints`. `null` (the default) leaves it free.
+     */
+    public var reachConstraints: SKReachConstraints? = null
 
     /**
      * Applies this node's own [constraints] (in order), then recurses into its children — called
@@ -407,6 +518,25 @@ public open class SKNode {
         touches: Set<SKTouch>,
         event: SKEvent?,
     ) {}
+
+    /**
+     * Asked before focus moves from or to this node or one of its descendants — Apple's
+     * `shouldUpdateFocus(in:)`. Every node containing either end of the move is asked, the scene
+     * included; if any returns `false`, focus stays. Not asked when focus is lost because the
+     * focused node can no longer take it. `true` unless overridden.
+     *
+     * @since 0.5.0
+     */
+    public open fun shouldUpdateFocus(context: SKFocusUpdateContext): Boolean = true
+
+    /**
+     * Called after focus moved from or to this node or one of its descendants — Apple's
+     * `didUpdateFocus(in:with:)`, without its animation coordinator. Called on the render thread.
+     * A no-op unless overridden.
+     *
+     * @since 0.5.0
+     */
+    public open fun didUpdateFocus(context: SKFocusUpdateContext) {}
 
     /**
      * Called when one or more physical buttons ([presses]) go down — Apple's
@@ -480,7 +610,7 @@ public open class SKNode {
     }
 
     /** Walks up from this node to its topmost ancestor, transforming [point] into that ancestor's local space. */
-    private fun pointToRootSpace(point: Vector2): Vector2 {
+    internal fun pointToRootSpace(point: Vector2): Vector2 {
         var result = point
         var node: SKNode = this
         while (true) {
@@ -628,3 +758,6 @@ internal fun boundingRectOf(points: List<Vector2>): Rect {
     val ys = points.map { it.y }
     return Rect(xs.min(), ys.min(), xs.max(), ys.max())
 }
+
+/** The count of [SKNode.addChild]/[SKNode.insertChild] calls behind [SKNode.attachOrder]. */
+private val nextAttachOrder = AtomicLong()

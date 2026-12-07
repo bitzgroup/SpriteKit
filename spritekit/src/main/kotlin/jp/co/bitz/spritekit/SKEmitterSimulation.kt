@@ -90,43 +90,45 @@ private fun ageParticles(
 }
 
 /**
- * The combined acceleration every enabled, [SKEmitterNode.fieldBitMask]-matching field in
- * [fields] contributes at [particle]'s current world position.
+ * The combined acceleration the fields in [fields] acting at [particle]'s current world position
+ * contribute, through [SKEmitterNode.fieldBitMask] (see [fieldsActingAt]).
  */
 private fun fieldAccelerationSum(
     emitter: SKEmitterNode,
-    fields: List<Pair<SKFieldNode, Vector2>>,
+    fields: List<SKFieldPlacement>,
     particle: SKParticle,
     scene: SKScene,
 ): Vector2 {
     if (fields.isEmpty() || emitter.fieldBitMask == 0) return Vector2.Zero
-    val worldPosition = emitter.convertTo(particle.position, scene)
+    val worldPosition = particle.space.convertTo(particle.position, scene)
     var sum = Vector2.Zero
-    for ((field, fieldWorldPosition) in fields) {
-        sum += fieldContribution(field, fieldWorldPosition, emitter.fieldBitMask, worldPosition, particle)
+    val time = scene.physicsWorld.simulatedTime
+    for (placement in fieldsActingAt(fields, worldPosition, emitter.fieldBitMask)) {
+        sum += fieldContribution(placement, worldPosition, particle, time)
     }
     return sum
 }
 
 /**
- * [field]'s contribution to [particle]'s acceleration this step -- [Vector2.Zero] if it doesn't
- * match [fieldBitMask]. A [SKFieldKind.Velocity] field overrides [particle]'s velocity directly
- * instead (same as it does for physics bodies), contributing zero acceleration either way.
+ * [placement]'s field's contribution to [particle]'s acceleration this step. A
+ * [SKFieldKind.Velocity] field overrides [particle]'s velocity directly instead (same as it does
+ * for physics bodies), contributing zero acceleration.
  */
-@Suppress("ReturnCount")
 private fun fieldContribution(
-    field: SKFieldNode,
-    fieldWorldPosition: Vector2,
-    fieldBitMask: Int,
+    placement: SKFieldPlacement,
     worldPosition: Vector2,
     particle: SKParticle,
+    time: Double,
 ): Vector2 {
-    if (!fieldAffects(field, fieldBitMask)) return Vector2.Zero
+    val field = placement.field
     if (field.kind == SKFieldKind.Velocity) {
-        particle.velocity = fieldOverrideVelocity(field)
+        fieldOverrideVelocity(
+            placement,
+            SKFieldSubject(worldPosition, particle.velocity),
+        )?.let { particle.velocity = it }
         return Vector2.Zero
     }
-    return fieldAcceleration(field, fieldWorldPosition, worldPosition, particle.velocity)
+    return particleFieldAcceleration(placement, worldPosition, particle.velocity, time)
 }
 
 private fun emitParticles(
@@ -139,7 +141,8 @@ private fun emitParticles(
     emitter.emissionAccumulator += emitter.particleBirthRate * dt
     while (emitter.emissionAccumulator >= 1f) {
         if (emitter.numParticlesToEmit > 0 && emitter.totalEmitted >= emitter.numParticlesToEmit) break
-        emitter.particles += spawnParticle(emitter)
+        // A particle with no lifetime still counts as emitted, but Apple never draws it.
+        spawnParticle(emitter)?.let { emitter.particles += it }
         emitter.totalEmitted++
         emitter.emissionAccumulator -= 1f
     }
@@ -154,17 +157,26 @@ private fun randomized(
     range: Float,
 ): Float = if (range == 0f) base else base + (Random.nextFloat() - 0.5f) * range
 
-private fun spawnParticle(emitter: SKEmitterNode): SKParticle {
-    val lifetime = randomized(emitter.particleLifetime, emitter.particleLifetimeRange).coerceAtLeast(0.0001f)
+/**
+ * A new particle, or `null` if its lifetime comes out at `0` or less. It's born at the emitter's
+ * position (offset by [SKEmitterNode.particlePositionRange] in the emitter's space); with a
+ * [SKEmitterNode.targetNode] it then lives in the target's space, its velocity unrotated by the
+ * emitter, as on Apple.
+ */
+private fun spawnParticle(emitter: SKEmitterNode): SKParticle? {
+    val lifetime = randomized(emitter.particleLifetime, emitter.particleLifetimeRange)
+    if (lifetime <= 0f) return null
     val speed = randomized(emitter.particleSpeed, emitter.particleSpeedRange)
     val angle = randomized(emitter.emissionAngle, emitter.emissionAngleRange)
-    val position =
+    val birthPosition =
         Vector2(
             randomized(0f, emitter.particlePositionRange.x),
             randomized(0f, emitter.particlePositionRange.y),
         )
+    val space = emitter.targetNode ?: emitter
     return SKParticle(
-        position = position,
+        space = space,
+        position = if (space === emitter) birthPosition else emitter.convertTo(birthPosition, space),
         velocity = Vector2(cos(angle), sin(angle)) * speed,
         lifetime = lifetime,
         initialAlpha = randomized(emitter.particleAlpha, emitter.particleAlphaRange).coerceIn(0f, 1f),
@@ -179,7 +191,6 @@ private fun spawnParticle(emitter: SKEmitterNode): SKParticle {
                 emitter.particleColorBlendFactorRange,
             ).coerceIn(0f, 1f),
         colorBlendFactorSpeed = emitter.particleColorBlendFactorSpeed,
-        initialZPosition = randomized(emitter.particleZPosition, emitter.particleZPositionRange),
-        zPositionSpeed = emitter.particleZPositionSpeed,
+        zPosition = randomized(emitter.particleZPosition, emitter.particleZPositionRange),
     )
 }

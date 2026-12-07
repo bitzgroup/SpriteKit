@@ -24,11 +24,11 @@ public class SKPhysicsWorld {
     public var contactDelegate: SKPhysicsContactDelegate? = null
 
     /**
-     * The body pairs currently touching (per [SKPhysicsBody.contactTestBitMask]), each keyed by
-     * its most recent contact manifold -- lets the simulation report `didEnd` with the last known
-     * contact point/normal even on the frame the bodies actually separate.
+     * The body pairs currently touching (per [SKPhysicsBody.contactTestBitMask]), each with its
+     * most recent contact -- lets the simulation report `didEnd` with the last known contact
+     * point, normal and impulse even on the frame the bodies actually separate.
      */
-    internal val activeContacts: MutableMap<Pair<SKPhysicsBody, SKPhysicsBody>, SKContactManifold> = mutableMapOf()
+    internal val activeContacts: MutableMap<Pair<SKPhysicsBody, SKPhysicsBody>, SKPhysicsContact> = mutableMapOf()
 
     private val mutableJoints = mutableListOf<SKPhysicsJoint>()
 
@@ -49,6 +49,29 @@ public class SKPhysicsWorld {
         if (nodeA != null && nodeB != null && scene != null) {
             bindJoints(listOf(joint), mapOf(joint.bodyA to nodeA, joint.bodyB to nodeB), scene)
         }
+    }
+
+    /**
+     * How long, in seconds, this world has simulated with bodies in it -- what a
+     * [SKFieldNode.customField]'s evaluator is given, and how far noise fields have moved.
+     */
+    internal var simulatedTime: Double = 0.0
+
+    /**
+     * The sum of the forces, in newtons, every enabled field in the scene would put on a body of
+     * 1 kg with a charge of 1 at rest at [at], a point in scene coordinates — Apple's
+     * `sampleFields(at:)`. Fields driven by velocity (drag, velocity, magnetic, turbulence) add
+     * nothing; a field with a `categoryBitMask` of `0` doesn't count, nor does one whose
+     * [SKFieldNode.region] leaves [at] out, and an [SKFieldNode.isExclusive] field there shuts the
+     * others out, as on Apple. Apple's measures from the
+     * scene's origin until the world first steps with a body in it; this one always measures from
+     * where each field is. Returns a 2D vector, where Apple's has a third, always-zero component.
+     */
+    public fun sampleFields(at: Vector2): Vector2 {
+        val scene = scene ?: return Vector2.Zero
+        val subject = SKFieldSubject(at, Vector2.Zero)
+        return fieldsActingAt(enabledFieldNodes(scene), at, fieldBitMask = -1)
+            .fold(Vector2.Zero) { sum, placement -> sum + fieldForce(placement, subject, simulatedTime) }
     }
 
     /** The scene that owns this world, set by [SKScene]. */

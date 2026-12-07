@@ -7,10 +7,13 @@ import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
+import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.ceil
 import kotlin.time.Duration
 
 /**
@@ -75,8 +78,23 @@ public class SKView
                 runOnGLThread { currentScene?.isPaused = value }
             }
         private val sceneRenderer = SKSceneRenderer()
+
+        /** The render thread, once its surface exists: the only thread [texture] can draw on. */
+        @Volatile
+        private var renderThread: Thread? = null
         private var viewWidth = 0
         private var viewHeight = 0
+
+        // UITouch.tapCount for each pointer, worked out on the UI thread with Android's tap limits.
+        private val tapCounter =
+            ViewConfiguration.get(context).let { config ->
+                SKTapCounter(
+                    doubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong(),
+                    doubleTapSlopPx = config.scaledDoubleTapSlop.toFloat(),
+                    touchSlopPx = config.scaledTouchSlop.toFloat(),
+                    longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong(),
+                )
+            }
 
         /** Pixels per density-independent pixel; refreshed with the surface size. */
         private var density = context.resources.displayMetrics.density
@@ -127,6 +145,119 @@ public class SKView
         /** Render-thread copy of [allowsTransparency]. */
         private var renderTransparently = false
 
+        /**
+         * The frame rate this view aims for — Apple's `preferredFramesPerSecond`, 60 by default as on
+         * Apple. Only whole fractions of the display's refresh rate are possible (60, 30, 20, 15, ...
+         * on a 60 Hz display), and the view runs at the one nearest this value, as Apple's does
+         * (verified on iOS/tvOS simulators; see `docs/API_COMPATIBILITY.md` for the two rates where
+         * the choice differs). A negative value or one at or above the display's rate runs every
+         * refresh, and 0 runs once a second, as on Apple. Reads back whatever was set. On a 90/120 Hz
+         * display the default caps the view at 60 frames a second, as on Apple; set a higher value to
+         * run faster.
+         */
+        public var preferredFramesPerSecond: Int = DEFAULT_PREFERRED_FRAMES_PER_SECOND
+            set(value) {
+                field = value
+                applyFrameRate()
+            }
+
+        /**
+         * Whether the view shows the frame rate at its bottom right — Apple's `showsFPS`, `false` by
+         * default. Like Apple's (verified on iOS/tvOS simulators), the statistics `showsFPS`,
+         * [showsNodeCount], [showsDrawCount] and [showsQuadCount] turn on share one line, in white
+         * 10-point monospaced text over a box of black at 30% opacity, 5 points in from the right
+         * edge and 2 points up from the bottom: `nodes:7 draws:3 quads:334  58.9 fps`. The rate is
+         * measured over half-second windows. Safe to set from any thread.
+         */
+        @Volatile
+        public var showsFPS: Boolean = false
+
+        /**
+         * Whether the view shows how many nodes its scene has — Apple's `showsNodeCount`, `false` by
+         * default: the scene itself and every node below it, hidden ones and plain [SKNode]s included
+         * (verified on iOS/tvOS simulators). See [showsFPS] for where it's drawn.
+         */
+        @Volatile
+        public var showsNodeCount: Boolean = false
+
+        /**
+         * Whether the view shows how many draw calls the last frame took — Apple's `showsDrawCount`,
+         * `false` by default. Counts this renderer's own OpenGL draw calls, which batch differently
+         * from Apple's Metal ones, so the number can differ from Apple's for the same scene. See
+         * [showsFPS] for where it's drawn.
+         */
+        @Volatile
+        public var showsDrawCount: Boolean = false
+
+        /**
+         * Whether the view shows how many quads the last frame drew — Apple's `showsQuadCount`,
+         * `false` by default. Counts this renderer's triangles in pairs, which tessellates shapes
+         * differently from Apple's, so the number can differ from Apple's for the same scene. See
+         * [showsFPS] for where it's drawn.
+         */
+        @Volatile
+        public var showsQuadCount: Boolean = false
+
+        /**
+         * Whether the view outlines every physics body — Apple's `showsPhysics`, `false` by default.
+         * Like Apple's (verified on iOS/tvOS simulators), each outline is a hard-edged line one screen
+         * pixel wide, whatever the scene's scale, in opaque (0.4, 0.8, 0.8), drawn above all of the
+         * scene's content. Safe to set from any thread.
+         */
+        @Volatile
+        public var showsPhysics: Boolean = false
+
+        /**
+         * Apple's `showsFields`, `false` by default. Accepted for source compatibility, but draws
+         * nothing yet: Apple's own field visualization draws broken on iOS/tvOS simulators, so there
+         * was no behavior to record and mirror (see `docs/API_COMPATIBILITY.md`).
+         */
+        @Volatile
+        public var showsFields: Boolean = false
+
+        /**
+         * Decides frame by frame whether the scene runs — Apple's `SKView.delegate`; see
+         * [SKViewDelegate]. `null` (the default) runs every frame. Called on the render thread; safe
+         * to set from any thread.
+         */
+        @Volatile
+        public var delegate: SKViewDelegate? = null
+
+        /**
+         * Apple's `shouldCullNonVisibleNodes`, `true` by default as on Apple. Accepted for source
+         * compatibility: culling only saves drawing work, never changes what is seen, and this
+         * renderer always draws every node, as if it were `false`.
+         */
+        public var shouldCullNonVisibleNodes: Boolean = true
+
+        /**
+         * Apple's `isAsynchronous`, `true` by default as on Apple, where it chooses whether the view
+         * renders in step with Core Animation's transactions. Accepted for source compatibility; it
+         * has no Android counterpart, and the view always renders on its own render thread.
+         */
+        public var isAsynchronous: Boolean = true
+
+        /** Render-thread-confined: the statistics line's glyphs, and the frame-rate measurement. */
+        private val statisticsOverlay = SKStatisticsOverlay()
+        private val frameRateMeter = SKFrameRateMeter()
+
+        // Display refreshes per frame for preferredFramesPerSecond; above 1, a Choreographer callback
+        // requests each frame instead of rendering continuously.
+        private var frameInterval = 1
+        private var refreshesSinceFrame = 0
+        private var isRenderThreadRunning = true
+        private val frameCallback =
+            Choreographer.FrameCallback {
+                if (frameInterval > 1 && isRenderThreadRunning) {
+                    refreshesSinceFrame++
+                    if (refreshesSinceFrame >= frameInterval) {
+                        refreshesSinceFrame = 0
+                        requestRender()
+                    }
+                    postFrameCallback()
+                }
+            }
+
         private var transitionFromScene: SKScene? = null
         private var transitionSpec: SKTransition? = null
         private var transitionElapsed: Duration = Duration.ZERO
@@ -138,7 +269,7 @@ public class SKView
             // surface simply ignores the alpha.
             setEGLConfigChooser(8, 8, 8, 8, DEPTH_BITS, 0)
             setRenderer(SceneRenderer())
-            renderMode = RENDERMODE_CONTINUOUSLY
+            applyFrameRate()
             audioPlaybackFactory = realAudioPlaybackFactory(context.applicationContext)
             SKBundle.context = context.applicationContext
         }
@@ -150,27 +281,47 @@ public class SKView
         public fun presentScene(scene: SKScene) {
             // Apple's presentScene(_:) also un-pauses a paused view (verified on an iOS simulator).
             isPaused = false
-            runOnGLThread { setCurrentScene(scene) }
+            runOnGLThread {
+                finishTransition()
+                setCurrentScene(scene)
+            }
         }
 
         /**
          * Presents [scene] like [presentScene], but plays [transition] over its
          * [SKTransition.duration] instead of cutting instantly — a no-op transition (just an
          * instant cut) if no scene was already presented, since there'd be nothing to transition
-         * from.
+         * from. While it plays, [SKTransition.pausesIncomingScene]/[SKTransition.pausesOutgoingScene]
+         * decide which of the two scenes run; once it ends both are un-paused, as on Apple.
          */
         public fun presentScene(
             scene: SKScene,
             transition: SKTransition,
         ) {
             runOnGLThread {
-                currentScene?.let {
-                    transitionFromScene = it
+                finishTransition()
+                val outgoing = currentScene
+                setCurrentScene(scene)
+                if (outgoing != null) {
+                    transitionFromScene = outgoing
                     transitionSpec = transition
                     transitionElapsed = Duration.ZERO
+                    if (transition.pausesOutgoingScene) outgoing.isPaused = true
+                    if (transition.pausesIncomingScene) scene.isPaused = true
                 }
-                setCurrentScene(scene)
             }
+        }
+
+        /**
+         * Ends an in-progress transition (if any), un-pausing both of its scenes as Apple does when
+         * a transition finishes. Must only be called on the render thread.
+         */
+        private fun finishTransition() {
+            if (transitionSpec == null) return
+            transitionFromScene?.isPaused = false
+            currentScene?.isPaused = false
+            transitionSpec = null
+            transitionFromScene = null
         }
 
         /**
@@ -187,6 +338,7 @@ public class SKView
             // Apple un-pauses a scene when it's presented, even into a paused view.
             scene.isPaused = false
             scene.view = this
+            scene.loadIfNeeded()
             scene.didMove(this)
             // Apple resizes a `.resizeFill` scene after `didMove(to:)`, on the next layout pass.
             syncResizeFillSize(scene)
@@ -229,6 +381,54 @@ public class SKView
         ): Vector2 = scenePointToView(scene, point, width, height)
 
         /**
+         * Renders [node] and its descendants into a new texture — Apple's `texture(from:)`. The
+         * texture covers [node]'s [SKNode.calculateAccumulatedFrame], one texel per unit of its
+         * parent's coordinate space. As on Apple (recorded on iOS/tvOS simulators), [node]'s own
+         * position doesn't matter, but its rotation, scale and alpha apply, while its ancestors'
+         * transforms and alpha don't; a hidden [node] gives a transparent texture. An [SKScene]
+         * renders its whole [SKScene.size] over its [SKScene.backgroundColor]; any other node
+         * renders over transparency. Returns `null` when there's nothing to cover (a frame of zero
+         * width or height).
+         *
+         * Draws on the GPU, so call it on the render thread — from scene code such as
+         * [SKScene.update], or inside [runOnGLThread] — once the view's surface exists; it throws
+         * [IllegalStateException] elsewhere.
+         */
+        public fun texture(node: SKNode): SKTexture? = texture(node, crop = null)
+
+        /**
+         * Renders the part of [node] inside [crop] into a new texture — Apple's
+         * `texture(from:crop:)`. [crop] is in [node]'s parent's coordinate space (the space its
+         * [SKNode.calculateAccumulatedFrame] is in), ignoring any further ancestors, as on Apple;
+         * anything of [node] outside it is cut off, and the rest of [crop] is transparent. See
+         * [texture] for the rest.
+         */
+        public fun texture(
+            node: SKNode,
+            crop: Rect?,
+        ): SKTexture? {
+            check(Thread.currentThread() === renderThread) {
+                "SKView.texture must be called on the render thread (from scene code or runOnGLThread)"
+            }
+            val area = (crop ?: textureArea(node))?.takeIf { it.width > 0f && it.height > 0f } ?: return null
+            // Rounded up, but not for float error: a rotated 20-unit frame can measure 20.000002.
+            val pixelWidth = ceil(area.width - TEXTURE_SIZE_TOLERANCE).toInt().coerceAtLeast(1)
+            val pixelHeight = ceil(area.height - TEXTURE_SIZE_TOLERANCE).toInt().coerceAtLeast(1)
+            val bitmap =
+                sceneRenderer.drawToBitmap(
+                    commands = buildSubtreeRenderCommands(node, pixelSize = 1f),
+                    area = area,
+                    pixelWidth = pixelWidth,
+                    pixelHeight = pixelHeight,
+                    background = (node as? SKScene)?.backgroundColor,
+                    resourceRegistry = resourceRegistry,
+                    viewWidth = viewWidth,
+                    viewHeight = viewHeight,
+                )
+            return SKTexture(bitmap)
+        }
+
+        /**
          * Queues [block] to run on the render thread before the next frame. Fire-and-forget,
          * FIFO-ordered relative to other queued blocks. Safe to call from any thread, including
          * before the render thread has started.
@@ -251,6 +451,7 @@ public class SKView
          */
         override fun onPause() {
             runOnGLThread { currentScene?.isPaused = true }
+            isRenderThreadRunning = false
             super.onPause()
         }
 
@@ -263,7 +464,39 @@ public class SKView
          */
         override fun onResume() {
             super.onResume()
+            isRenderThreadRunning = true
+            applyFrameRate()
             runOnGLThread { currentScene?.isPaused = isPaused }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            applyFrameRate() // the display, and so its refresh rate, is known from here on
+        }
+
+        override fun onDetachedFromWindow() {
+            mainHandler.post { Choreographer.getInstance().removeFrameCallback(frameCallback) }
+            super.onDetachedFromWindow()
+        }
+
+        private fun applyFrameRate() {
+            val refreshRate = display?.refreshRate ?: DEFAULT_DISPLAY_REFRESH_RATE
+            frameInterval = skFrameInterval(preferredFramesPerSecond, refreshRate)
+            if (frameInterval <= 1) {
+                renderMode = RENDERMODE_CONTINUOUSLY
+            } else {
+                renderMode = RENDERMODE_WHEN_DIRTY
+                refreshesSinceFrame = 0
+                postFrameCallback()
+            }
+        }
+
+        private fun postFrameCallback() {
+            // Choreographer is per-looper: always go through the main thread, and never post twice.
+            mainHandler.post {
+                Choreographer.getInstance().removeFrameCallback(frameCallback)
+                Choreographer.getInstance().postFrameCallback(frameCallback)
+            }
         }
 
         /**
@@ -280,7 +513,9 @@ public class SKView
          * Keys with an [SKPressType] ([skPressTypeForKeyCode]) are delivered on the render thread:
          * the first key-down as [SKNode.pressesBegan], the key-up as [SKNode.pressesEnded] (or
          * [SKNode.pressesCancelled] for a cancelled key-up). Auto-repeat key-downs are consumed but
-         * not delivered, so a held button is one `began` and one `ended`, as on tvOS.
+         * not delivered, so a held button is one `began` and one `ended`, as on tvOS. An arrow's
+         * key-down first moves focus between the scene's focusable nodes, if it has any (see
+         * [SKNode.focusBehavior]).
          *
          * Returns `true` when [event] was consumed, `false` for keys with no press type. Back maps to
          * [SKPressType.Menu], and consuming it keeps the system from handling Back — as on tvOS,
@@ -298,7 +533,11 @@ public class SKView
                         isDown = event.action == KeyEvent.ACTION_DOWN,
                         isCanceled = event.isCanceled,
                     )
-                runOnGLThread { pressDispatcher.dispatch(currentScene, transition) }
+                runOnGLThread {
+                    val heading = type.focusHeading()
+                    if (transition.isDown && heading != null) currentScene?.moveFocus(heading)
+                    pressDispatcher.dispatch(currentScene, transition)
+                }
             }
             return type != null && isPressAction
         }
@@ -315,11 +554,16 @@ public class SKView
                     }
                 val snapshots =
                     indices.map { index ->
+                        val pointerId = event.getPointerId(index)
+                        val x = event.getX(index)
+                        val y = event.getY(index)
                         SKTouchEvent(
-                            pointerId = event.getPointerId(index),
-                            x = event.getX(index),
-                            y = event.getY(index),
+                            pointerId = pointerId,
+                            x = x,
+                            y = y,
                             phase = phase,
+                            tapCount = tapCount(phase, pointerId, x, y, event.eventTime),
+                            timestamp = event.eventTime / MILLIS_PER_SECOND,
                         )
                     }
                 runOnGLThread {
@@ -330,88 +574,90 @@ public class SKView
             return true
         }
 
+        private fun tapCount(
+            phase: SKTouchPhase,
+            pointerId: Int,
+            x: Float,
+            y: Float,
+            timeMs: Long,
+        ): Int =
+            when (phase) {
+                SKTouchPhase.Began -> tapCounter.began(pointerId, x, y, timeMs)
+                SKTouchPhase.Moved -> tapCounter.moved(pointerId, x, y)
+                SKTouchPhase.Ended -> tapCounter.ended(pointerId, x, y, timeMs)
+                SKTouchPhase.Cancelled -> tapCounter.cancelled(pointerId)
+            }
+
         /**
          * Renders the current scene's state via [sceneRenderer] — clears to
-         * [SKScene.backgroundColor] and draws its sprites (Phase 3). Falls back to a plain black
+         * [SKScene.backgroundColor] and draws its node tree. Falls back to a plain black
          * clear when no scene is presented yet.
          */
-        private fun renderFrame() {
+        private fun renderFrame(): SKRenderStatistics {
+            // No transition is drawn: the images of the last one aren't needed.
+            sceneRenderer.releaseTransitionImages()
             val scene = currentScene
-            if (scene != null) {
+            return if (scene != null) {
                 sceneRenderer.draw(
                     scene,
                     viewWidth,
                     viewHeight,
                     resourceRegistry,
                     allowsTransparency = renderTransparently,
+                    pixelSize = 1f / density,
+                    showsPhysics = showsPhysics,
                 )
             } else {
                 GLES20.glClearColor(0f, 0f, 0f, if (renderTransparently) 0f else 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                SKRenderStatistics.Zero
             }
         }
 
         /**
          * Advances an in-progress [SKTransition] by [deltaTime] and draws it, or falls back to
          * [renderFrame] once it's finished (or none is active). See `SKTransitionLayers.kt` for
-         * the actual per-layer offset/alpha/clip math.
+         * what each effect draws.
          */
-        private fun renderTransitionFrame(deltaTime: Duration) {
+        @Suppress("ReturnCount") // two fall-backs to a plain frame, then the transition itself
+        private fun renderTransitionFrame(deltaTime: Duration): SKRenderStatistics {
             val transition = transitionSpec
             val fromScene = transitionFromScene
             val toScene = currentScene
             if (transition == null || fromScene == null || toScene == null) {
-                renderFrame()
-                return
+                return renderFrame()
             }
             transitionElapsed += deltaTime
             if (transitionElapsed >= transition.duration) {
-                transitionSpec = null
-                transitionFromScene = null
-                renderFrame()
-                return
+                finishTransition()
+                return renderFrame()
             }
             val progress = (transitionElapsed / transition.duration).toFloat()
-            for (layer in transitionLayers(transition, progress, viewWidth, viewHeight)) {
-                sceneRenderer.draw(
-                    scene = if (layer.useToScene) toScene else fromScene,
-                    viewWidth = viewWidth,
-                    viewHeight = viewHeight,
-                    resourceRegistry = resourceRegistry,
-                    viewportOffset = layer.viewportOffset,
-                    viewportSize = layer.viewportSize,
-                    globalAlpha = layer.alpha,
-                    clearFirst = layer.clearFirst,
-                    outerClip = splitClip(layer.split, fromScene),
-                    allowsTransparency = renderTransparently,
-                )
-            }
+            return sceneRenderer.drawTransition(
+                transitionFrame(transition, progress),
+                outgoing = fromScene,
+                incoming = toScene,
+                viewWidth = viewWidth,
+                viewHeight = viewHeight,
+                resourceRegistry = resourceRegistry,
+                allowsTransparency = renderTransparently,
+                pixelSize = 1f / density,
+                showsPhysics = showsPhysics,
+            )
         }
 
-        /**
-         * The scene-space rect [SKTransitionSplit.Left]/[SKTransitionSplit.Right] refers to, in
-         * [fromScene]'s own reference space -- `null` for [SKTransitionSplit.None].
-         */
-        private fun splitClip(
-            split: SKTransitionSplit,
-            fromScene: SKScene,
-        ): Rect? {
-            if (split == SKTransitionSplit.None) return null
-            val projection =
-                computeSceneProjection(
-                    fromScene.size,
-                    fromScene.anchorPoint,
-                    fromScene.scaleMode,
-                    viewWidth,
-                    viewHeight,
-                    hasCamera = fromScene.camera != null,
-                )
-            val midX = (projection.left + projection.right) / 2f
-            return when (split) {
-                SKTransitionSplit.Left -> Rect(projection.left, projection.bottom, midX, projection.top)
-                SKTransitionSplit.Right -> Rect(midX, projection.bottom, projection.right, projection.top)
-                SKTransitionSplit.None -> null
-            }
+        /** Draws the statistics line over the frame, if any statistic is shown. */
+        private fun renderStatistics(statistics: SKRenderStatistics) {
+            val selection = SKStatisticsSelection(showsFPS, showsNodeCount, showsDrawCount, showsQuadCount)
+            if (selection.isEmpty) return
+            val nodeCount = currentScene?.let(::skNodeCount) ?: 0
+            val text = skStatisticsText(selection, nodeCount, statistics, frameRateMeter.framesPerSecond) ?: return
+            sceneRenderer.drawOverlay(
+                statisticsOverlay.commands(text, viewWidth, density),
+                viewWidth,
+                viewHeight,
+                resourceRegistry,
+            )
         }
 
         private inner class SceneRenderer : Renderer {
@@ -421,7 +667,9 @@ public class SKView
                 gl: GL10,
                 config: EGLConfig,
             ) {
+                renderThread = Thread.currentThread()
                 clock.reset()
+                frameRateMeter.reset()
                 sceneRenderer.onSurfaceCreated()
                 resourceRegistry.reloadAll()
             }
@@ -439,31 +687,55 @@ public class SKView
             }
 
             override fun onDrawFrame(gl: GL10) {
-                val deltaTime = clock.tick(System.nanoTime())
+                val now = System.nanoTime()
+                frameRateMeter.tick(now)
+                val delegate = delegate
+                val shouldRender = delegate?.let { { it.shouldRenderAtTime(this@SKView, now / NANOS_PER_SECOND) } }
+                if (skFrameStep(isPaused, shouldRender) == SKFrameStep.Hold) {
+                    renderStatistics(renderTransitionFrame(Duration.ZERO))
+                    return
+                }
+                val deltaTime = clock.tick(now)
                 val scene = currentScene
+                scene?.updateFocus()
                 // Also covers a scene whose scaleMode was switched to `.resizeFill` after presenting.
                 scene?.let { syncResizeFillSize(it) }
-                if (scene != null && !isPaused && !scene.isPaused) {
-                    scene.update(deltaTime)
-                    scene.stepActions(deltaTime)
-                    scene.didEvaluateActions()
-                    simulatePhysics(scene, deltaTime)
-                    scene.didSimulatePhysics()
-                    scene.applyConstraints()
-                    scene.didApplyConstraints()
-                    stepEmitters(scene, deltaTime)
-                    stepTileMaps(scene, deltaTime)
-                    stepAudioNodes(scene)
-                    renderTransitionFrame(deltaTime)
-                    scene.didFinishUpdate()
-                } else {
-                    renderTransitionFrame(deltaTime)
-                }
+                // An outgoing scene the transition doesn't pause keeps running until it ends.
+                val outgoing = transitionFromScene?.takeIf { transitionSpec != null && !isPaused && !it.isPaused }
+                val running = listOfNotNull(outgoing, scene?.takeIf { !isPaused && !it.isPaused })
+                for (runningScene in running) stepScene(runningScene, deltaTime)
+                // A paused view holds its transition where it is, as on Apple.
+                renderStatistics(renderTransitionFrame(if (isPaused) Duration.ZERO else deltaTime))
+                for (runningScene in running) runningScene.dispatchDidFinishUpdate()
+            }
+
+            /** One frame of [scene]'s update loop, up to (not including) `didFinishUpdate`. */
+            private fun stepScene(
+                scene: SKScene,
+                deltaTime: Duration,
+            ) {
+                scene.dispatchUpdate(deltaTime)
+                scene.stepActions(deltaTime)
+                scene.dispatchDidEvaluateActions()
+                simulatePhysics(scene, deltaTime)
+                scene.dispatchDidSimulatePhysics()
+                scene.applyConstraints()
+                scene.dispatchDidApplyConstraints()
+                stepEmitters(scene, deltaTime)
+                stepTileMaps(scene, deltaTime)
+                stepAudioNodes(scene)
             }
         }
 
         private companion object {
             /** Matches `GLSurfaceView`'s default config chooser (the renderer itself uses no depth test). */
             const val DEPTH_BITS = 16
+
+            const val MILLIS_PER_SECOND = 1000.0
+
+            const val NANOS_PER_SECOND = 1_000_000_000.0
         }
     }
+
+/** How far past a whole number a texture's size can be before [SKView.texture] rounds it up. */
+private const val TEXTURE_SIZE_TOLERANCE = 1e-3f

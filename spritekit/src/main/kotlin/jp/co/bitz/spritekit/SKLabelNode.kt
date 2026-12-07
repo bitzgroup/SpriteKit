@@ -1,6 +1,7 @@
 package jp.co.bitz.spritekit
 
 import android.graphics.Color
+import android.text.SpannedString
 
 /**
  * A node that draws text — mirrors Apple's `SKLabelNode`. Text is rendered into a cached
@@ -25,6 +26,28 @@ public open class SKLabelNode(
 
     /** The text color. Defaults to opaque white, matching Apple. */
     public var fontColor: Int = Color.WHITE
+
+    /**
+     * The color [colorBlendFactor] tints the text with — Apple's `SKLabelNode.color`. Defaults to
+     * opaque white. Tints exactly as [SKSpriteNode.color] tints a texture: each pixel of the
+     * [fontColor] text is multiplied by this color (its alpha included), mixed in by
+     * [colorBlendFactor] — so white text with a red [color] at `1` draws red, but blue text draws
+     * black (verified on iOS/tvOS simulators). [SKAction.colorize] animates it.
+     */
+    public var color: Int = Color.WHITE
+
+    /**
+     * How much [color] tints the text, from `0` (the default: [fontColor] shows unmodified) to `1`;
+     * values outside `0..1` are clamped. See [color].
+     */
+    public var colorBlendFactor: Float = 0f
+
+    /**
+     * Apple's `SKLabelNode.blendMode`, defaulting to [SKBlendMode.Alpha]. Kept for API parity only:
+     * Apple draws labels with alpha blending whatever this is set to (verified on iOS/tvOS
+     * simulators, tinted or not), and so does this library.
+     */
+    public var blendMode: SKBlendMode = SKBlendMode.Alpha
 
     /**
      * Where the text sits horizontally relative to [SKNode.position]. Defaults to
@@ -60,6 +83,57 @@ public open class SKLabelNode(
      */
     public var lineBreakMode: SKLineBreakMode = SKLineBreakMode.ByTruncatingTail
 
+    /**
+     * Styled text to draw instead of [text] — Apple's `attributedText`, `null` by default. Pass any
+     * `CharSequence`: a `SpannableString`/`SpannedString` styled with Android's spans
+     * (`ForegroundColorSpan`, `AbsoluteSizeSpan`, `RelativeSizeSpan`, `TypefaceSpan`, `StyleSpan`,
+     * `UnderlineSpan`, ...) stands in for an `NSAttributedString` and its attributes. An
+     * `AbsoluteSizeSpan`'s size is read as points (pass `dip = false`, its default).
+     *
+     * As on Apple (verified on iOS/tvOS simulators): while this is set, the label draws and sizes
+     * only this text, ignoring [text], [fontName], [fontSize] and [fontColor] — even when it is
+     * empty — and setting [text] doesn't clear it; set it back to `null` to draw [text] again.
+     * Text without a font or color span is drawn the way an `NSAttributedString` without those
+     * attributes is: 12-point Helvetica, in black. [color]/[colorBlendFactor] still tint it, and
+     * [numberOfLines], [preferredMaxLayoutWidth], [lineBreakMode] and the alignment modes apply as
+     * they do to [text].
+     *
+     * The label keeps a snapshot, as Apple copies the attributed string: changing a mutable
+     * `Spannable` after assigning it doesn't change the label; assign it again instead.
+     */
+    public var attributedText: CharSequence? = null
+        set(value) {
+            field = if (value == null || value is String) value else SpannedString(value)
+        }
+
+    /**
+     * A label that draws [attributedText] — Apple's `SKLabelNode(attributedText:)`. Its [text] is
+     * empty (Apple's is `nil`).
+     */
+    public constructor(attributedText: CharSequence) : this() {
+        this.attributedText = attributedText
+    }
+
+    override fun copy(): SKLabelNode = copyInto(SKLabelNode())
+
+    override fun copyState(target: SKNode) {
+        super.copyState(target)
+        if (target !is SKLabelNode) return
+        target.text = text
+        target.attributedText = attributedText
+        target.fontName = fontName
+        target.fontSize = fontSize
+        target.fontColor = fontColor
+        target.color = color
+        target.colorBlendFactor = colorBlendFactor
+        target.blendMode = blendMode
+        target.horizontalAlignmentMode = horizontalAlignmentMode
+        target.verticalAlignmentMode = verticalAlignmentMode
+        target.numberOfLines = numberOfLines
+        target.preferredMaxLayoutWidth = preferredMaxLayoutWidth
+        target.lineBreakMode = lineBreakMode
+    }
+
     private var cacheKey: SKLabelCacheKey? = null
     private var cachedTexture: SKTexture? = null
     private var cachedMetrics: SKLabelMetrics? = null
@@ -75,7 +149,7 @@ public open class SKLabelNode(
             } else {
                 SKLabelLineLayout(numberOfLines, preferredMaxLayoutWidth, lineBreakMode, horizontalAlignmentMode)
             }
-        val key = SKLabelCacheKey(text, fontName, fontSize, fontColor, layout)
+        val key = labelCacheKey(text, fontName, fontSize, fontColor, layout, attributedText)
         if (key != cacheKey) {
             val rendered = renderLabelBitmap(key)
             cachedTexture = rendered?.let { (bitmap, _) -> SKTexture(bitmap) }

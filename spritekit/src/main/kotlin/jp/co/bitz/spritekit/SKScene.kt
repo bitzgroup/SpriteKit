@@ -5,9 +5,14 @@ import kotlin.time.Duration
 
 /**
  * The root of a scene's node tree and per-frame simulation, hosted by [SKView]. Mirrors Apple's
- * `SKScene`, which — like this class — is itself an [SKNode] subclass: a scene's own transform
- * properties ([SKNode.position] etc.) are rarely used directly, but its [children] are the scene
- * graph everything else attaches to.
+ * `SKScene`, which — like this class — is itself an [SKEffectNode] subclass: a scene's own
+ * transform properties ([SKNode.position] etc.) are rarely used directly, but its [children] are
+ * the scene graph everything else attaches to.
+ *
+ * As an effect node, a scene differs as Apple's does (recorded on iOS/tvOS simulators):
+ * [shouldEnableEffects] defaults to `false`, and with it set, its image covers its whole [size] and
+ * starts from its [backgroundColor], and is drawn over that background too. Without it, the scene's
+ * alpha applies to each of its nodes on its own, and never to the background.
  *
  * Subclass this and override [update] (and, less commonly, the other lifecycle callbacks) to
  * drive game/simulation logic. All callbacks, and all access to this scene's node tree, run on
@@ -15,7 +20,7 @@ import kotlin.time.Duration
  */
 public open class SKScene(
     size: Vector2,
-) : SKNode() {
+) : SKEffectNode() {
     /**
      * The scene's size, in points. Assigning a different value calls [didChangeSize] with the
      * previous size, matching Apple. With [SKSceneScaleMode.ResizeFill], the presenting [SKView]
@@ -32,6 +37,8 @@ public open class SKScene(
     init {
         // Apple's documented default -- every other SKNode defaults to false.
         isUserInteractionEnabled = true
+        // Apple's default for a scene; every other SKEffectNode defaults to true.
+        shouldEnableEffects = false
     }
 
     /**
@@ -42,6 +49,58 @@ public open class SKScene(
      */
     public var view: SKView? = null
         internal set
+
+    /**
+     * The node that has focus, or `null` — the scene's share of Apple's `UIFocusSystem.focusedItem`.
+     * Updated on the render thread, each frame and on each arrow press [SKView.forwardKeyEvent]
+     * delivers; see [SKNode.focusBehavior].
+     *
+     * @since 0.5.0
+     */
+    public var focusedNode: SKNode? = null
+        internal set
+
+    /** The node whose [setNeedsFocusUpdate] is waiting for the next focus update. */
+    internal var focusUpdateRequest: SKNode? = null
+
+    /**
+     * Takes over this scene's per-frame callbacks, method by method — Apple's `SKScene.delegate`;
+     * see [SKSceneDelegate]. `null` (the default) leaves them to this scene. Held strongly, where
+     * Apple's is `weak`: the JVM collects reference cycles, and a weakly held delegate (an `object :`
+     * expression nothing else references) would silently stop being called.
+     * Read on the render thread each frame.
+     */
+    public var delegate: SKSceneDelegate? = null
+
+    /**
+     * A copy of this scene — see [SKNode.copy]. As on Apple (verified on iOS/tvOS simulators), it
+     * keeps [size], [scaleMode], [anchorPoint], [backgroundColor] and the physics world's gravity and
+     * speed, its [camera] is the copy of the camera node, and neither [delegate] nor the physics
+     * world's contact delegate is copied. A scene subclass is copied as itself only if it overrides
+     * this (see [SKNode.copy]).
+     */
+    override fun copy(): SKScene = copyInto(SKScene(size))
+
+    override fun copyState(target: SKNode) {
+        super.copyState(target)
+        if (target !is SKScene) return
+        target.size = size
+        target.scaleMode = scaleMode
+        target.anchorPoint = anchorPoint
+        target.backgroundColor = backgroundColor
+        target.physicsWorld.gravity = physicsWorld.gravity
+        target.physicsWorld.speed = physicsWorld.speed
+    }
+
+    /** Whether [sceneDidLoad] has run — see [loadIfNeeded]. */
+    private var loaded = false
+
+    /** Runs [sceneDidLoad] the first time it's called, never again. Render thread only. */
+    internal fun loadIfNeeded() {
+        if (loaded) return
+        loaded = true
+        sceneDidLoad()
+    }
 
     /**
      * Converts [point] from the presenting [view]'s coordinate system into this scene's — Apple's
@@ -84,6 +143,14 @@ public open class SKScene(
      */
     public var camera: SKCameraNode? = null
 
+    /**
+     * The node [SKAudioNode]s are heard from — Apple's `listener`. As on Apple (verified on
+     * iOS/tvOS simulators), a node's sound fades with its distance from this node's position in
+     * the scene, or from its own position if it isn't in the scene. With none (the default), from
+     * the scene's origin. Its rotation changes nothing.
+     */
+    public var listener: SKNode? = null
+
     /** This scene's rigid-body simulation -- gravity/speed plus whatever [SKNode.physicsBody]s are in the tree. */
     public val physicsWorld: SKPhysicsWorld = SKPhysicsWorld().also { it.scene = this }
 
@@ -105,6 +172,17 @@ public open class SKScene(
                 right = size.x * (1f - anchorPoint.x),
                 bottom = size.y * (1f - anchorPoint.y),
             )
+
+    /**
+     * Called once in this scene's lifetime, on the render thread, when an [SKView] first presents
+     * it — right before the first [didMove], with [size] already the scene's own (a
+     * [SKSceneScaleMode.ResizeFill] scene isn't resized to the view yet). Mirrors Apple's
+     * `sceneDidLoad()`, which runs inside the scene's initializer; a Kotlin superclass constructor
+     * can't safely call an override before the subclass's properties are initialized, so it's
+     * deferred to the first presentation, and a scene that's never presented never gets it.
+     * Presenting the scene again, or resizing it, doesn't call it again — as on Apple.
+     */
+    public open fun sceneDidLoad() {}
 
     /**
      * Called on the render thread right after an [SKView] starts presenting this scene (via
@@ -129,7 +207,8 @@ public open class SKScene(
 
     /**
      * Called once per frame with the time elapsed since the previous frame, before actions,
-     * physics, and constraints are evaluated. Override to drive custom per-frame logic.
+     * physics, and constraints are evaluated. Override to drive custom per-frame logic. This and
+     * the four `did…` callbacks below are replaced by [delegate]'s counterparts when it has one.
      */
     public open fun update(deltaTime: Duration) {}
 

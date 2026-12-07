@@ -24,8 +24,8 @@ dispatch — `touchesBegan`/`touchesMoved`/`touchesEnded`/`touchesCancelled`, Ap
 queried via `location(node)`, hit-tested once on `touchesBegan` then tracked per pointer ID through
 `SKScene`), and Phase
 11 (transitions: `SKTransition` fade/crossFade/moveIn/push/reveal/doorway/flip,
-`SKView.presentScene(_:transition:)` — no offscreen-framebuffer support, so every effect reduces
-to `glViewport` offset/size, a whole-scene alpha multiplier, and (`doorway` only) a scissor clip),
+`SKView.presentScene(_:transition:)` — each effect composites offscreen images of the two
+scenes, placed by a projective transform for the perspective ones),
 Phase 12 (audio: `SKAudioNode` — one persistent `android.media.MediaPlayer` per node, addressed
 by Apple-style `fileNamed:` (a plain file name resolves against the host app's `assets/`,
 Android's main-bundle equivalent; absolute paths/URLs pass through), driven by
@@ -45,7 +45,10 @@ back to the default program rather than crashing the render thread; ships with o
 tile maps: `SKTileSetType`) are complete — the internal
 renderer (`SKSceneRenderer`) draws sprites/labels/shapes/particles/tile maps through one
 generalized triangle-list pipeline,
-camera-relative and crop-clipped via `glScissor` when applicable. See
+camera-relative, with `SKCropNode` content masked per pixel by an offscreen mask framebuffer,
+`SKEffectNode` children (and an `SKScene` with effects enabled) drawn as one offscreen image, and
+custom `SKShader`s on sprites, shapes, emitters and effect nodes taking Apple's shader source
+unchanged. See
 [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full phase-by-phase plan and progress checklist, and
 [`docs/PARITY_GAP_PLAN.md`](docs/PARITY_GAP_PLAN.md) for the post-roadmap Apple-parity gap list and
 which of its items have landed.
@@ -147,6 +150,11 @@ branching model.
 
 ## Working in this repo
 
+- **Writing for outside readers:** this is public OSS — follow `CONTRIBUTING.md`'s "Writing for
+  readers outside the project" rules in every comment, KDoc, doc, commit message, and PR you write.
+  In particular: describe code as it is now (no roadmap phase numbers, PR numbers, or "previously"
+  in code comments — history goes in commits/PRs/`docs/ROADMAP.md`), don't leave forward-looking
+  notes that will go stale, and keep doc cross-references pointing at sections that exist.
 - **Documentation language:** all docs (README, KDoc, ROADMAP, etc.) must be written in **English**
   — this is an OSS project.
 - **Documentation location:** project docs beyond the root `README.md` (roadmap, architecture

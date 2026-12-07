@@ -10,7 +10,11 @@ package jp.co.bitz.spritekit
  * name (`"theme.mp3"`, or a relative path such as `"music/theme.mp3"`) is looked up among the
  * resources bundled with the app — here, the host app's `assets/` folder, Android's equivalent of
  * Apple's main bundle. An absolute file path or a URL (Apple's `SKAudioNode(url:)`) is also
- * accepted as-is. Positional/spatial audio isn't implemented — see `docs/ROADMAP.md`.
+ * accepted as-is.
+ *
+ * As on Apple (verified on iOS/tvOS simulators), the sound fades with the node's distance from
+ * [SKScene.listener], measured in the scene: full within 60 points, `60 / distance` beyond, and
+ * no fainter than at 400 points. There's no panning between the left and right channels.
  */
 public class SKAudioNode(
     internal val fileNamed: String,
@@ -21,12 +25,30 @@ public class SKAudioNode(
      */
     public var autoplayLooped: Boolean = true
 
-    /** Playback volume, `0` (silent) to `1` (full). Defaults to `1`. */
+    /** Playback volume, `0` (silent) to `1` (full), before any fading with distance. Defaults to `1`. */
     public var volume: Float = 1f
         set(value) {
             field = value.coerceIn(0f, 1f)
-            handle?.setVolume(field)
+            handle?.setVolume(effectiveVolume)
         }
+
+    /**
+     * Whether the sound fades with this node's distance from [SKScene.listener] — Apple's
+     * `isPositional`. Defaults to `true`. Deviation: on Apple's iOS/tvOS simulators, `false`
+     * changes nothing and the sound fades all the same; here it plays at [volume], as Apple
+     * documents.
+     */
+    public var isPositional: Boolean = true
+
+    /** How much the sound fades with distance, `0..1` — set each frame by `stepAudioNodes`. */
+    internal var attenuation: Float = 1f
+        set(value) {
+            if (field == value) return
+            field = value
+            handle?.setVolume(effectiveVolume)
+        }
+
+    private val effectiveVolume: Float get() = volume * attenuation
 
     /** Playback speed multiplier. `1` is normal speed. Defaults to `1`. */
     public var playbackRate: Float = 1f
@@ -34,6 +56,18 @@ public class SKAudioNode(
             field = value.coerceAtLeast(0f)
             handle?.setPlaybackRate(field)
         }
+
+    /** A copy of the same clip and settings, not yet playing — see [SKNode.copy]. */
+    override fun copy(): SKAudioNode = copyInto(SKAudioNode(fileNamed))
+
+    override fun copyState(target: SKNode) {
+        super.copyState(target)
+        if (target !is SKAudioNode) return
+        target.autoplayLooped = autoplayLooped
+        target.isPositional = isPositional
+        target.volume = volume
+        target.playbackRate = playbackRate
+    }
 
     /** Whether this clip is currently playing. */
     public val isPlaying: Boolean get() = handle?.isPlaying ?: false
@@ -64,7 +98,7 @@ public class SKAudioNode(
 
     private fun newHandle(): SKAudioPlaybackHandle =
         audioPlaybackFactory.create(fileNamed, releaseOnCompletion = false).also {
-            it.setVolume(volume)
+            it.setVolume(effectiveVolume)
             it.setPlaybackRate(playbackRate)
             it.setLooping(autoplayLooped)
         }
