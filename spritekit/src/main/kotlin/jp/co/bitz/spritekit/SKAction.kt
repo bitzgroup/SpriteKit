@@ -335,6 +335,18 @@ public class SKAction internal constructor(
             resize: Boolean = false,
         ): SKAction = SKAction(Duration.ZERO, SKActionKind.SetTexture(texture, resize))
 
+        /**
+         * Sets an [SKSpriteNode]'s [SKSpriteNode.normalTexture] to [texture], instantly — Apple's
+         * `setNormalTexture(_:resize:)`. The sprite keeps its size unless [resize] is `true`, which
+         * sets [SKSpriteNode.size] to the texture's [SKTexture.size]. No-op on other nodes.
+         *
+         * @since 0.6.0
+         */
+        public fun setNormalTexture(
+            texture: SKTexture,
+            resize: Boolean = false,
+        ): SKAction = SKAction(Duration.ZERO, SKActionKind.SetTexture(texture, resize, normal = true))
+
         /** Sets [SKNode.speed] to [speed] over [duration] — Apple's `speed(to:duration:)`. */
         public fun speedTo(
             speed: Float,
@@ -555,6 +567,27 @@ public class SKAction internal constructor(
             SKAction(
                 timePerFrame * textures.size,
                 SKActionKind.Animate(textures, timePerFrame, resize, restore),
+            )
+
+        /**
+         * Steps [SKSpriteNode.normalTexture] through [normalTextures], holding each for
+         * [timePerFrame] — Apple's `animate(withNormalTextures:timePerFrame:resize:restore:)`,
+         * renamed as Kotlin can't tell it from [animate] by its argument labels. As [animate] does
+         * for [SKSpriteNode.texture]: [resize] sizes the sprite to each texture, and [restore] puts
+         * the original normal texture back once it finishes. No-op on nodes other than
+         * [SKSpriteNode].
+         *
+         * @since 0.6.0
+         */
+        public fun animateWithNormalTextures(
+            normalTextures: List<SKTexture>,
+            timePerFrame: Duration,
+            resize: Boolean = false,
+            restore: Boolean = false,
+        ): SKAction =
+            SKAction(
+                timePerFrame * normalTextures.size,
+                SKActionKind.Animate(normalTextures, timePerFrame, resize, restore, normal = true),
             )
 
         /** Starts (or resumes) playback. No-op on nodes other than [SKAudioNode]. */

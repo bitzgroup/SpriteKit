@@ -38,6 +38,10 @@ public open class SKSpriteNode(
         target.shader = shader
         target.attributeValues = attributeValues.toMutableMap()
         target.anchorPoint = anchorPoint
+        target.normalTexture = normalTexture
+        target.lightingBitMask = lightingBitMask
+        target.shadowCastBitMask = shadowCastBitMask
+        target.shadowedBitMask = shadowedBitMask
     }
 
     /** The sprite's size before [xScale]/[yScale] apply — what it draws in its own local space. */
@@ -126,6 +130,45 @@ public open class SKSpriteNode(
 
     /** This node's value for the shader attribute named [forAttributeNamed], or `null` if it has none. */
     public fun value(forAttributeNamed: String): SKAttributeValue? = attributeValues[forAttributeNamed]
+
+    /**
+     * The texture giving this sprite's surface normals when lit by an [SKLightNode] — Apple's
+     * `normalTexture`. Each texel's color `c` is read as the normal `2c − 1`, normalized: red
+     * towards the sprite's right, green towards its top, blue out of the screen. It covers the
+     * sprite as [texture] does. Without one (the default, `null`), the sprite is lit as by a flat
+     * normal texture of `(127, 127, 255)`, as on Apple (recorded on iOS/tvOS simulators). See
+     * [SKTexture.generatingNormalMap] for making one from a texture.
+     *
+     * @since 0.6.0
+     */
+    public var normalTexture: SKTexture? = null
+
+    /**
+     * Which [SKLightNode.categoryBitMask] categories light this sprite. Defaults to `0`: no light
+     * does, and the sprite draws unlit.
+     *
+     * @since 0.6.0
+     */
+    public var lightingBitMask: Int = 0
+
+    /**
+     * Which [SKLightNode.categoryBitMask] categories' lights this sprite casts shadows from.
+     * Wherever its texture isn't fully transparent, it hides what's behind it from the light,
+     * whatever its alpha, as on Apple (recorded on iOS/tvOS simulators); hidden, or at an alpha of
+     * `0`, it casts nothing. Defaults to `0`.
+     *
+     * @since 0.6.0
+     */
+    public var shadowCastBitMask: Int = 0
+
+    /**
+     * Apple's `shadowedBitMask`: which lights' shadows fall on this sprite. As on Apple (recorded
+     * on iOS/tvOS simulators), it changes nothing: shadows fall on every lit sprite, even with it
+     * `0`, as the casters' [shadowCastBitMask] says. Defaults to `0`.
+     *
+     * @since 0.6.0
+     */
+    public var shadowedBitMask: Int = 0
 
     /**
      * The point within [size] (normalized `0..1` on each axis) that [SKNode.position] refers to.

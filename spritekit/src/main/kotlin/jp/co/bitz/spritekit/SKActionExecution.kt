@@ -354,7 +354,7 @@ private fun applySetTexture(
     node: SKNode,
 ) {
     val sprite = node as? SKSpriteNode ?: return
-    sprite.texture = kind.texture
+    if (kind.normal) sprite.normalTexture = kind.texture else sprite.texture = kind.texture
     if (kind.resize) sprite.size = kind.texture.size()
 }
 
@@ -447,14 +447,14 @@ private fun applyAnimate(
 ) {
     val sprite = node as? SKSpriteNode ?: return
     if (kind.textures.isEmpty()) return
-    val originalTexture = state.captureOnce { sprite.texture }
+    val originalTexture = state.captureOnce { if (kind.normal) sprite.normalTexture else sprite.texture }
     val texture =
         if (kind.restore && elapsed >= kind.timePerFrame * kind.textures.size) {
             originalTexture
         } else {
             kind.textures[animationFrameIndex(elapsed, kind.timePerFrame, kind.textures.size)]
         }
-    sprite.texture = texture
+    if (kind.normal) sprite.normalTexture = texture else sprite.texture = texture
     if (kind.resize && texture != null) sprite.size = texture.size()
 }
 
