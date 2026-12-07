@@ -46,19 +46,20 @@ which follows the same porting philosophy for Apple's GameplayKit.
 This project is under active development. Implemented so far:
 
 - **Scene graph and view:** `SKView` (and a Compose wrapper), `SKNode`/`SKScene`, threading
-- **Rendering:** `SKTexture`, `SKTextureAtlas`, `SKSpriteNode`, `SKShapeNode`, `SKLabelNode`
+- **Rendering:** `SKTexture` (including raw-pixel and noise textures), `SKMutableTexture`,
+  `SKTextureAtlas`, `SKSpriteNode`, `SKShapeNode`, `SKLabelNode`
 - **Actions:** `SKAction`
 - **Camera, effects, and constraints:** `SKCameraNode`, `SKEffectNode`, `SKCropNode`,
   `SKConstraint`
 - **Physics:** `SKPhysicsWorld`/`SKPhysicsBody`, `SKPhysicsContact`/`SKPhysicsContactDelegate`, the
-  `SKPhysicsJoint` family, and `SKFieldNode`
+  `SKPhysicsJoint` family, texture-traced bodies, and `SKFieldNode`
 - **Particles:** `SKEmitterNode`, `SKKeyframeSequence`
 - **Tile maps:** `SKTileSet`/`SKTileGroup`/`SKTileGroupRule`/`SKTileDefinition`/`SKTileMapNode`,
   including hexagonal tile sets (`SKTileSetType`)
-- **Input:** `SKNode` touch dispatch, remote/game-controller `presses*` input, point queries, and
-  view ↔ scene coordinate conversion
+- **Input:** `SKNode` touch dispatch, remote/game-controller `presses*` input, node focus
+  (`focusBehavior`), point queries, and view ↔ scene coordinate conversion
 - **Transitions:** `SKTransition`, `SKView.presentScene(_:transition:)`
-- **Audio:** `SKAudioNode`, the `play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/
+- **Audio:** `SKAudioNode` (positional, with `SKScene.listener`), the `play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/
   `playSoundFileNamed` `SKAction`s
 - **Shaders:** `SKShader`/`SKUniform`/`SKAttribute` on sprites, shapes, emitters and effect nodes
   (scenes included), with Apple's built-in shader symbols, plus the built-in `SKShader.grayscale`
