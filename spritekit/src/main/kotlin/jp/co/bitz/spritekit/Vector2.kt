@@ -1,5 +1,8 @@
 package jp.co.bitz.spritekit
 
+import kotlin.math.cos
+import kotlin.math.sin
+
 /**
  * A 2D point, vector, or size — this library's stand-in for Apple's `CGPoint`/`CGVector`/`CGSize`
  * (all `(x, y)`-shaped pairs; SpriteKit's split between them is a Core Graphics/Objective-C legacy
@@ -55,3 +58,18 @@ public data class Vector2(
         public val Zero: Vector2 = Vector2(0f, 0f)
     }
 }
+
+/** This vector turned counterclockwise by [angle] radians. */
+internal fun Vector2.rotated(angle: Float): Vector2 {
+    if (angle == 0f) return this
+    val c = cos(angle)
+    val s = sin(angle)
+    return Vector2(x * c - y * s, x * s + y * c)
+}
+
+/** The value [fraction] of the way from [from] to [to]. */
+internal fun lerp(
+    from: Float,
+    to: Float,
+    fraction: Float,
+): Float = from + (to - from) * fraction

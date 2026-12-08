@@ -59,9 +59,3 @@ private fun fractionAlong(
     start: Float,
     length: Float,
 ): Float = if (length > 0f) (value - start) / length else 0f
-
-private fun lerp(
-    from: Float,
-    to: Float,
-    fraction: Float,
-): Float = from + (to - from) * fraction

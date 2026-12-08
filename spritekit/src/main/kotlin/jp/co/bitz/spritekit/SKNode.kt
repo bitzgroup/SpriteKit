@@ -611,14 +611,7 @@ public open class SKNode {
      */
     internal fun localToParent(point: Vector2): Vector2 {
         val local = depthMatrix?.let { projected(it, point) } ?: point
-        val scaledX = local.x * xScale
-        val scaledY = local.y * yScale
-        val cos = cos(rotation)
-        val sin = sin(rotation)
-        return Vector2(
-            x = position.x + (scaledX * cos - scaledY * sin),
-            y = position.y + (scaledX * sin + scaledY * cos),
-        )
+        return transformStep().toParent(local)
     }
 
     /**
@@ -627,13 +620,7 @@ public open class SKNode {
      */
     internal fun parentToLocal(point: Vector2): Vector2 {
         if (depthMatrix != null) return localAffine().inverse().apply(point)
-        val translated = Vector2(point.x - position.x, point.y - position.y)
-        val cos = cos(rotation)
-        val sin = sin(rotation)
-        return Vector2(
-            x = (translated.x * cos + translated.y * sin) / xScale,
-            y = (-translated.x * sin + translated.y * cos) / yScale,
-        )
+        return transformStep().toLocal(point)
     }
 
     /** Walks up from this node to its topmost ancestor, transforming [point] into that ancestor's local space. */
@@ -727,8 +714,12 @@ internal fun SKNode.worldTransformVersion(parentVersion: Long): Long {
     return cachedWorldTransformVersion
 }
 
-/** This node's own local-to-parent inputs, with the trig already evaluated — see [convertAllTo]. */
-private fun SKNode.transformStep(): SKNodeTransformStep =
+/**
+ * This node's own local-to-parent inputs, with the trig already evaluated: the one place the 2D
+ * position/rotation/scale arithmetic lives, shared by [SKNode.localToParent],
+ * [SKNode.parentToLocal] and [convertAllTo].
+ */
+internal fun SKNode.transformStep(): SKNodeTransformStep =
     SKNodeTransformStep(position, cos(rotation), sin(rotation), xScale, yScale)
 
 /**
@@ -747,17 +738,17 @@ private fun SKNode.transformStepsToRoot(): List<SKNodeTransformStep> {
 }
 
 /**
- * One ancestor's local-to-parent/parent-to-local inputs, captured with `cos`/`sin(rotation)`
- * already evaluated — see [convertAllTo].
+ * One node's local-to-parent/parent-to-local inputs, captured with `cos`/`sin(rotation)` already
+ * evaluated — see [transformStep].
  */
-private class SKNodeTransformStep(
+internal class SKNodeTransformStep(
     val position: Vector2,
     val cos: Float,
     val sin: Float,
     val xScale: Float,
     val yScale: Float,
 ) {
-    /** Equivalent to the owning node's [SKNode.localToParent], reusing the already-evaluated trig. */
+    /** [point] from the owning node's space into its parent's: scale, then rotation, then position. */
     fun toParent(point: Vector2): Vector2 {
         val scaledX = point.x * xScale
         val scaledY = point.y * yScale
@@ -767,7 +758,7 @@ private class SKNodeTransformStep(
         )
     }
 
-    /** Equivalent to the owning node's [SKNode.parentToLocal], reusing the already-evaluated trig. */
+    /** The inverse of [toParent]. */
     fun toLocal(point: Vector2): Vector2 {
         val translated = Vector2(point.x - position.x, point.y - position.y)
         return Vector2(
@@ -775,6 +766,13 @@ private class SKNodeTransformStep(
             y = (-translated.x * sin + translated.y * cos) / yScale,
         )
     }
+
+    /** [toParent] as a 3D map that keeps `z`. */
+    fun toAffine(): SKAffine3 =
+        SKAffine3(
+            floatArrayOf(cos * xScale, -sin * yScale, 0f, sin * xScale, cos * yScale, 0f, 0f, 0f, 1f),
+            floatArrayOf(position.x, position.y, 0f),
+        )
 }
 
 /** [rect]'s four corners in `[left,top / right,top / right,bottom / left,bottom]` order. Shared with [SKCameraNode]. */
