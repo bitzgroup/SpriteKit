@@ -360,7 +360,12 @@ private class SKRenderCommandCollector(
             node.parent?.convertAllTo(corners(frame), referenceNode)
                 // A parentless node is the walk's own space: its frame is in its parent's.
                 ?: corners(frame).map(node::parentToLocal)
-        add(effectCommand(node, SKRenderGroup(group.sorted(), corners), alpha, mask), zPosition)
+        val warp =
+            (node.warpGeometry as? SKWarpGeometryGrid)?.let { grid ->
+                val sceneCorners = node.parent?.convertAllTo(corners(frame), sceneSpace(node)) ?: corners(frame)
+                grid.vertices(corners, sceneCorners, FULL_UNIT_RECT, node.subdivisionLevels)
+            }
+        add(effectCommand(node, SKRenderGroup(group.sorted(), corners), alpha, mask, warp), zPosition)
     }
 
     /**
@@ -392,11 +397,12 @@ private fun effectCommand(
     group: SKRenderGroup,
     alpha: Float,
     mask: SKRenderMask?,
+    warpedVertices: List<SKRenderVertex>? = null,
 ): SKRenderCommand =
     SKRenderCommand(
         texture = null,
         blendMode = node.blendMode,
-        vertices = quadVertices(group.corners, Rect(0f, 0f, 1f, 1f)),
+        vertices = warpedVertices ?: quadVertices(group.corners, Rect(0f, 0f, 1f, 1f)),
         color = SKVertexColor(1f, 1f, 1f, alpha),
         mask = mask,
         shader = node.shader,
@@ -439,8 +445,17 @@ private fun addSpriteCommand(
 ) {
     val texture = node.texture
     val uv = texture?.textureRect ?: Rect(0f, 0f, 1f, 1f)
+    val warp = node.warpGeometry as? SKWarpGeometryGrid
     val vertices =
-        if (texture == null || node.centerRect == FULL_UNIT_RECT) {
+        if (warp != null) {
+            val corners = node.localQuadCorners()
+            warp.vertices(
+                node.convertAllTo(corners, context.referenceNode),
+                node.convertAllTo(corners, sceneSpace(node)),
+                uv,
+                node.subdivisionLevels,
+            )
+        } else if (texture == null || node.centerRect == FULL_UNIT_RECT) {
             quadVertices(node.convertAllTo(node.localQuadCorners(), context.referenceNode), uv)
         } else {
             node.nineSlices(
@@ -757,6 +772,12 @@ private fun rotatedQuadCorners(
         rotate(Vector2(-halfSize.x, halfSize.y)),
     )
 }
+
+/**
+ * The node whose space is the scene's, where a warp's bend is measured: [node]'s scene, or the root
+ * of its tree outside one.
+ */
+private fun sceneSpace(node: SKNode): SKNode = node.scene ?: generateSequence(node) { it.parent }.last()
 
 /**
  * Builds the 6-vertex (2 triangle) list for a quad from its `[bottomLeft, bottomRight, topRight,

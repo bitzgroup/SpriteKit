@@ -93,6 +93,16 @@ internal sealed class SKActionKind {
         val normal: Boolean = false,
     ) : SKActionKind()
 
+    /** Warps an [SKWarpable] node to [target]. */
+    data class Warp(val target: SKWarpGeometryGrid) : SKActionKind()
+
+    /** Warps an [SKWarpable] node through [warps], reaching each at its time in [times]. */
+    data class AnimateWarps(
+        val warps: List<SKWarpGeometryGrid>,
+        val times: List<Duration>,
+        val restore: Boolean,
+    ) : SKActionKind()
+
     data object Play : SKActionKind()
 
     data object Pause : SKActionKind()

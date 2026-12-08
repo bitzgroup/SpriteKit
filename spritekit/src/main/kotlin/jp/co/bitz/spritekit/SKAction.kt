@@ -590,6 +590,54 @@ public class SKAction internal constructor(
                 SKActionKind.Animate(normalTextures, timePerFrame, resize, restore, normal = true),
             )
 
+        /**
+         * Warps the node to [warp] over [duration] — Apple's `warp(to:duration:)`. As on Apple
+         * (recorded on iOS/tvOS simulators), it moves every source and destination position in a
+         * straight line from the node's own [SKWarpable.warpGeometry] as it starts (later changes
+         * to it are overwritten); from no grid, or one with a different number of columns or rows,
+         * it jumps straight to [warp]. Reversed, it's the same action. No-op on nodes that aren't
+         * [SKWarpable].
+         *
+         * Unlike Apple's, which calls the completion of [SKNode.run] only when the action is inside
+         * a group or a sequence, it calls it however it's run.
+         *
+         * @since 0.6.0
+         */
+        public fun warp(
+            warp: SKWarpGeometry,
+            duration: Duration,
+        ): SKAction = SKAction(duration, SKActionKind.Warp(warp as SKWarpGeometryGrid))
+
+        /**
+         * Warps the node through [warps], reaching each at its time in [times], measured from the
+         * action's start — Apple's `animate(withWarps:times:restore:)`. As on Apple (recorded on
+         * iOS/tvOS simulators): it moves in a straight line from the node's own
+         * [SKWarpable.warpGeometry] to the first warp, then from each warp to the next; from no
+         * grid, or one with a different number of columns or rows, it holds the first warp until
+         * its time. It lasts until the last time, and with [restore] puts the node's own warp
+         * back (or none) at the end. Reversed, it's the same action. No-op on nodes that aren't
+         * [SKWarpable]. Its completion is called as [warp]'s is.
+         *
+         * @throws IllegalArgumentException if [warps] is empty, [times] doesn't have one time per
+         *   warp, or the warps don't all have the same number of columns and rows, which Apple
+         *   raises on too.
+         * @since 0.6.0
+         */
+        public fun animate(
+            warps: List<SKWarpGeometry>,
+            times: List<Duration>,
+            restore: Boolean = false,
+        ): SKAction {
+            require(warps.isNotEmpty() && warps.size == times.size) {
+                "'warps' and 'times' must have non-zero and equal counts"
+            }
+            val grids = warps.map { it as SKWarpGeometryGrid }
+            require(
+                grids.all { it.isShapedLike(grids[0]) },
+            ) { "'warps' must all have the same number of rows and columns" }
+            return SKAction(times.last(), SKActionKind.AnimateWarps(grids, times.toList(), restore))
+        }
+
         /** Starts (or resumes) playback. No-op on nodes other than [SKAudioNode]. */
         public fun play(): SKAction = SKAction(Duration.ZERO, SKActionKind.Play)
 

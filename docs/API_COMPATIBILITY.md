@@ -1182,7 +1182,6 @@ categories recur throughout and are called out once here rather than per item:
   compile-error log (matching this library's audio-playback-failure convention, see "Audio"
   above), and it isn't retried every frame until the shader's source, or its uniforms' or
   attributes' names or types, change.
-- `SKWarpGeometry` mesh warp rendering isn't implemented.
 
 ## Lighting (`SKLightNode`, normal maps)
 
@@ -1224,6 +1223,41 @@ categories recur throughout and are called out once here rather than per item:
 - **`SKAction.animate(withNormalTextures:timePerFrame:resize:restore:)` is
   `SKAction.animateWithNormalTextures`**: Kotlin can't tell it from `animate` by its argument
   labels. `setNormalTexture(_:resize:)` keeps its name.
+
+## Warping (`SKWarpGeometryGrid`, `SKWarpable`)
+
+- **Sprites and effect nodes are warped as on Apple** (recorded on iOS/tvOS simulators by the
+  sample app's `SKWarpGeometryParityTests`, whose pixel model the renderer's mesh follows). Apple
+  documents little of it:
+  - positions are in the unit square of the node's frame (an effect node's: its children's
+    accumulated frame), `(0, 0)` its bottom-left corner, whatever its anchor point; vertices run
+    row by row from the bottom-left;
+  - each cell is cut into `2^k` × `2^k` smaller cells, interpolated bilinearly from its own
+    corners only, each drawn as two triangles split from its bottom-left corner to its top-right;
+  - `k` is the fewest halvings, at most `subdivisionLevels` (`2` by default), that bring the
+    cell's bend under 1.5 scene points: the length of its destination corners' twist,
+    `bottomLeft − bottomRight − topLeft + topRight`, after the node's scale, quartered by each
+    halving. A cell whose destination is a parallelogram isn't cut at all, so its source positions
+    are spread across its two triangles, not bilinearly;
+  - a warped sprite's `frame`, and so hit-testing, is the box around its destination positions; an
+    effect node's frames leave its warp out; an effect node warps only with `shouldEnableEffects`;
+  - a copy of a warped node has neither the warp nor its `subdivisionLevels`.
+- **`SKWarpGeometryGrid`'s positions are `Vector2`s**, Apple's `vector_float2`; its
+  `init(columns:rows:sourcePositions:destinationPositions:)` takes lists, either of which can be
+  left out for the evenly spaced default. A list of the wrong length throws
+  `IllegalArgumentException`. `SKWarpGeometry` has no other kind, as on Apple.
+- **A warped sprite ignores its `centerRect`.** Apple's handling of the two together wasn't
+  recorded.
+- **The warp actions move the grid as on Apple** (recorded on iOS/tvOS simulators): `warp(to:)` in
+  a straight line from the node's grid as it starts, jumping to the target from no grid or a
+  differently shaped one; `animate(withWarps:times:restore:)` from the node's grid (or else holding
+  the first warp) through each warp by its time, lasting until the last time; both reverse to
+  themselves. They're `SKAction.warp(warp, duration)` and `SKAction.animate(warps, times,
+  restore)`, non-null: the only failures Apple reports for them, empty or mismatched lists and
+  differently shaped warps, it raises, and `animate` throws `IllegalArgumentException` for them.
+- **A warp action calls its completion however it's run.** Apple's doesn't call the completion of
+  `run(_:completion:)` when it's run on its own (only inside a group or a sequence), though it
+  finishes.
 
 ## Not implemented
 

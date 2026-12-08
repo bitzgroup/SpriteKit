@@ -221,6 +221,8 @@ private fun applyLeafEffect(
         is SKActionKind.Wait, is SKActionKind.WaitRange -> Unit
         is SKActionKind.Custom -> kind.block(node, elapsed)
         is SKActionKind.Animate -> applyAnimate(state, kind, node, elapsed)
+        is SKActionKind.Warp -> applyWarp(state, kind, node, progress)
+        is SKActionKind.AnimateWarps -> applyAnimateWarps(state, kind, node, progress)
         is SKActionKind.Play -> (node as? SKAudioNode)?.play()
         is SKActionKind.Pause -> (node as? SKAudioNode)?.pause()
         is SKActionKind.Stop -> (node as? SKAudioNode)?.stop()

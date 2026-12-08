@@ -111,7 +111,7 @@ Missing `SKAction` factories (everything else in Apple's list is present):
 | ~~A6~~ | ~~`applyForce`/`applyTorque`/`applyImpulse`/`applyAngularImpulse` actions, `changeCharge`, `changeMass`, `strength(to:/by:)`, `falloff(to:/by:)`~~ — **Done**, verified on iOS/tvOS simulators: force and impulse actions change the velocity as actions run, following the eased progress; a reversed one pushes the same way; `strength(by:)` multiplies; Apple's `falloff` actions change nothing and never finish, and the port's do the same. Adds a stored `SKPhysicsBody.charge`. | P2 |
 | ~~A7~~ | ~~`wait(forDuration:withRange:)` re-randomizing per run, `group` leftover time (both recorded deviations)~~ — **Done**, verified on iOS/tvOS simulators: a ranged wait draws a new length on every run (each pass of a `repeat`, each node) and reports its base `duration`; a `group` hands on the time its last action didn't need, so the next action in a `sequence` starts exactly where it would after a plain wait. | P2 |
 | ~~A8~~ | ~~`SKAction.duration` as a public, settable property (verify current visibility)~~ — **Done** — settable; on a composite it changes only the reported value, as on Apple. | P1 |
-| A9 | `stereoPan`, `changeObstruction`, `changeOcclusion`, `changeReverb`, `warp(to:)`, `animate(withNormalTextures:)`, `setNormalTexture`, `SKAction(named:)` | Out of scope with their subsystems |
+| A9 | `stereoPan`, `changeObstruction`, `changeOcclusion`, `changeReverb`, ~~`warp(to:)`~~, ~~`animate(withNormalTextures:)`, `setNormalTexture`~~, `SKAction(named:)` | Out of scope with their subsystems; the normal-texture actions done with `SKLightNode`, the warp actions with `SKWarpGeometry` |
 | ~~A10~~ | ~~Apple's timing curves (`easeIn`/`easeOut`/`easeInEaseOut`)~~ — **Done**, recorded on iOS/tvOS simulators (the sample app's `SKActionTimingCurveParityTests`): `easeIn` is `2t² − t³`, `easeOut` its mirror `t + t² − t³`, `easeInEaseOut` `3t² − 2t³` (already matched). | P2 |
 
 ### 2.6 Physics
@@ -152,7 +152,8 @@ Missing `SKAction` factories (everything else in Apple's list is present):
 | ~~`SKReachConstraints`~~ | ~~P3 (N5)~~ done |
 | ~~`SKMutableTexture`~~ | ~~P3 (T3)~~ done |
 | `SKTransformNode`, `SK3DNode`, `SKRenderer` | Record as out of scope (3D transform / SceneKit / Metal) |
-| ~~`SKRegion`~~ (landed with P5), ~~`SKAttribute`/`SKAttributeValue`~~ (landed with R4), `SKWarpGeometry`, `SKVideoNode`, `SKReferenceNode` | Already recorded as out of scope |
+| ~~`SKRegion`~~ (landed with P5), ~~`SKAttribute`/`SKAttributeValue`~~ (landed with R4), `SKVideoNode`, `SKReferenceNode` | Already recorded as out of scope |
+| ~~`SKWarpGeometry`~~ | Recorded as out of scope, then done: grids on sprites and effect nodes and the warp actions, recorded on iOS/tvOS simulators (the sample app's `SKWarpGeometryParityTests`) — see `API_COMPATIBILITY.md`'s "Warping" |
 | ~~`SKLightNode`~~ | Recorded as out of scope, then done: lighting, normal maps and shadows, recorded on iOS/tvOS simulators (the sample app's `SKLightNodeParityTests`) — see `API_COMPATIBILITY.md`'s "Lighting" |
 
 ### 2.9 Finding: `allowsTransparency` vs. the `GLSurfaceView` core (2026-11-15)

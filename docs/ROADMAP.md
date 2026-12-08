@@ -600,7 +600,8 @@ full parity; see `docs/ARCHITECTURE.md`.
 - `SKLightNode` / normal-map lighting and shadows — shader-dependent, deferred with the rest of
   the advanced shader system at the time; implemented since, recorded on iOS/tvOS simulators (see
   `docs/API_COMPATIBILITY.md`'s "Lighting")
-- `SKWarpGeometry` — mesh warp rendering
+- `SKWarpGeometry` — mesh warp rendering; implemented since, recorded on iOS/tvOS simulators (see
+  `docs/API_COMPATIBILITY.md`'s "Warping")
 - `SKFieldNode`'s noise/turbulence/electric/magnetic/spring/vortex fields and texture-based
   (checkerboard) velocity fields — only the radial gravity/linear gravity/drag/velocity subset was
   implemented at the time (Phase 7d); every kind has been implemented since (see

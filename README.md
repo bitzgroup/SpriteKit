@@ -66,6 +66,8 @@ This project is under active development. Implemented so far:
   example
 - **Lighting:** `SKLightNode` lighting and shadows, sprites' normal textures, and
   `SKTexture.generatingNormalMap`
+- **Warping:** `SKWarpGeometryGrid` on sprites and effect nodes, and the `warp`/`animate(warps)`
+  `SKAction`s
 
 Every public API has KDoc, and known differences from Apple's SpriteKit are recorded in
 [`docs/API_COMPATIBILITY.md`](docs/API_COMPATIBILITY.md). API still missing is listed in
@@ -299,6 +301,19 @@ scene.addChild(torch)
 wall.lightingBitMask = 1 // lit by lights in category 1, torch's default
 wall.normalTexture = wall.texture?.generatingNormalMap()
 crate.shadowCastBitMask = 1 // casts a shadow from torch
+```
+
+### Warping
+
+```kotlin
+// Pull the flag's top-right corner in, then wave it back and forth.
+val rest = SKWarpGeometryGrid(2, 1)
+val waved =
+    rest.replacingByDestinationPositions(
+        List(rest.vertexCount) { rest.destPosition(it) }.mapIndexed { i, p -> if (i == 5) Vector2(0.9f, 0.85f) else p },
+    )
+flag.warpGeometry = rest
+flag.run(SKAction.repeatForever(SKAction.animate(listOf(waved, rest), listOf(0.5.seconds, 1.seconds))))
 ```
 
 ## Usage as a git submodule
