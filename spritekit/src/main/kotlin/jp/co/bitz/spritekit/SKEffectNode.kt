@@ -14,7 +14,9 @@ package jp.co.bitz.spritekit
  * draws nothing, even with a shader. With [shouldEnableEffects] cleared it's a plain node: its
  * [blendMode] and [shader] don't apply. See `docs/API_COMPATIBILITY.md`.
  */
-public open class SKEffectNode : SKNode() {
+public open class SKEffectNode :
+    SKNode(),
+    SKWarpable {
     override fun copy(): SKEffectNode = copyInto(SKEffectNode())
 
     override fun copyState(target: SKNode) {
@@ -26,7 +28,22 @@ public open class SKEffectNode : SKNode() {
         target.blendMode = blendMode
         target.shader = shader
         target.attributeValues = attributeValues.toMutableMap()
+        // As on Apple (recorded on iOS/tvOS simulators), a copy has neither the warp nor its
+        // subdivisionLevels.
     }
+
+    /**
+     * How the children's image is distorted, with [shouldEnableEffects] set — see
+     * [SKWarpGeometryGrid]. Its unit square is the image's, [calculateAccumulatedFrame]; as on
+     * Apple (recorded on iOS/tvOS simulators), neither that nor [frame] takes the warp in, and a
+     * copy isn't warped.
+     *
+     * @since 0.6.0
+     */
+    override var warpGeometry: SKWarpGeometry? = null
+
+    /** @since 0.6.0 */
+    override var subdivisionLevels: Int = DEFAULT_SUBDIVISION_LEVELS
 
     /**
      * Whether the children are drawn as one image, with [blendMode] and [shader] applied to it —

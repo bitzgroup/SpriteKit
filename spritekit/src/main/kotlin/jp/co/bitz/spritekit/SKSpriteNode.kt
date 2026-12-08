@@ -16,7 +16,8 @@ public open class SKSpriteNode(
     public var texture: SKTexture? = null,
     size: Vector2 = texture?.size() ?: Vector2.Zero,
     public var color: Int = Color.WHITE,
-) : SKNode() {
+) : SKNode(),
+    SKWarpable {
     /**
      * A sprite showing the image [imageNamed] from the host app's `assets/` folder, sized to it —
      * Apple's `SKSpriteNode(imageNamed:)`. See [SKTexture]'s `imageNamed` constructor for how the
@@ -42,7 +43,22 @@ public open class SKSpriteNode(
         target.lightingBitMask = lightingBitMask
         target.shadowCastBitMask = shadowCastBitMask
         target.shadowedBitMask = shadowedBitMask
+        // As on Apple (recorded on iOS/tvOS simulators), a copy has neither the warp nor its
+        // subdivisionLevels.
     }
+
+    /**
+     * How this sprite's image is distorted — see [SKWarpGeometryGrid]. As on Apple (recorded on
+     * iOS/tvOS simulators), the sprite's [frame] becomes the box around its destination positions,
+     * and hit-testing follows it; a copy isn't warped. Its [centerRect] doesn't apply while it's
+     * warped.
+     *
+     * @since 0.6.0
+     */
+    override var warpGeometry: SKWarpGeometry? = null
+
+    /** @since 0.6.0 */
+    override var subdivisionLevels: Int = DEFAULT_SUBDIVISION_LEVELS
 
     /** The sprite's size before [xScale]/[yScale] apply — what it draws in its own local space. */
     internal var unscaledSize: Vector2 = size
@@ -95,7 +111,7 @@ public open class SKSpriteNode(
 
     /** This sprite's [centerRect] cells for [texture], in local space; see [nineSlices]. */
     internal fun nineSlices(texture: SKTexture): List<SKSpriteSlice> =
-        nineSlices(localBounds, centerRect, texture.size(), Vector2(xScale, yScale), texture.textureRect)
+        nineSlices(quadBounds, centerRect, texture.size(), Vector2(xScale, yScale), texture.textureRect)
 
     /**
      * How much [color] tints [texture]'s own colors, from `0` (texture shows through unmodified,
@@ -177,7 +193,22 @@ public open class SKSpriteNode(
      */
     public var anchorPoint: Vector2 = Vector2(0.5f, 0.5f)
 
+    /** The box around this sprite's image: its [quadBounds], or where its warp moves them. */
     override val localBounds: Rect
+        get() {
+            val quad = quadBounds
+            val grid = warpGeometry as? SKWarpGeometryGrid ?: return quad
+            val warped = grid.destinationBounds()
+            return Rect(
+                quad.left + quad.width * warped.left,
+                quad.top + quad.height * warped.top,
+                quad.left + quad.width * warped.right,
+                quad.top + quad.height * warped.bottom,
+            )
+        }
+
+    /** The rectangle this sprite's image covers unwarped, in its own local space. */
+    private val quadBounds: Rect
         get() =
             Rect(
                 // `0f - (...)` rather than unary `-`, so an anchorPoint of exactly 0 yields +0f,
@@ -195,7 +226,7 @@ public open class SKSpriteNode(
      * [localBounds].
      */
     internal fun localQuadCorners(): List<Vector2> {
-        val bounds = localBounds
+        val bounds = quadBounds
         return listOf(
             Vector2(bounds.left, bounds.top),
             Vector2(bounds.right, bounds.top),
