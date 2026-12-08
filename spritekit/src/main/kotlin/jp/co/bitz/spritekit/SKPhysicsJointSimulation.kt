@@ -67,10 +67,10 @@ internal fun bindJoints(
         val (nodeA, nodeB) = jointNodes(joint, nodeByBody) ?: continue
         joint.localAnchorA = nodeA.convertFrom(joint.anchorPointA, scene)
         joint.localAnchorB = nodeB.convertFrom(joint.anchorPointB, scene)
-        joint.referenceAngle = nodeB.zRotation - nodeA.zRotation
+        joint.referenceAngle = nodeB.rotation - nodeA.rotation
         if (joint is SKPhysicsJointSliding) {
             val axis = if (joint.axis.lengthSquared() > 0f) joint.axis.normalized() else Vector2(1f, 0f)
-            joint.localAxisA = axis.rotated(-nodeA.zRotation)
+            joint.localAxisA = axis.rotated(-nodeA.rotation)
         }
     }
 }
@@ -110,7 +110,7 @@ internal class SKJointBody(
     val invInertia: Float = body.inverseInertiaInPoints
 
     val center: Vector2 get() = body.worldCenterOfMass()
-    val angle: Float get() = node.zRotation
+    val angle: Float get() = node.rotation
 
     /** A point fixed on the body, given in the body's node's coordinates, as an arm from its center of mass. */
     fun arm(localPoint: Vector2): Vector2 = node.convertTo(localPoint, scene) - center

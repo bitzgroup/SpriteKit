@@ -25,8 +25,23 @@ public open class SKNode {
     /** Front-to-back ordering within the parent; higher values draw on top of lower ones. */
     public var zPosition: Float = 0f
 
-    /** Rotation around the node's origin, in radians. Positive is counter-clockwise. */
-    public var zRotation: Float = 0f
+    /**
+     * Rotation around the node's origin, in radians. Positive is counter-clockwise. An
+     * [SKTransformNode] overrides it with the z angle of its 3D rotation; see there.
+     */
+    public open var zRotation: Float
+        get() = rotation
+        set(value) {
+            rotation = value
+        }
+
+    /**
+     * The 2D rotation this node's transform applies, which [zRotation] reads and writes on every
+     * node but an [SKTransformNode]. Actions, constraints, physics and inverse kinematics turn
+     * nodes through this, as Apple's do: on an [SKTransformNode], they turn it without changing
+     * [zRotation].
+     */
+    internal var rotation: Float = 0f
         set(value) {
             if (field != value) transformStamp++
             field = value
@@ -60,7 +75,13 @@ public open class SKNode {
      * counter on every ancestor.
      */
     internal var transformStamp: Int = 0
-        private set
+
+    /**
+     * The 3×3 matrix, rows first, that an [SKTransformNode] maps its children's 3D points through
+     * before its scale, rotation and position apply; `null` on every other node. See
+     * `SKNodeDepth.kt`.
+     */
+    internal open val depthMatrix: FloatArray? get() = null
 
     /** [worldTransformVersion] memoization state for this node — meaningless on its own, see there. */
     internal var lastLocalTransformStamp: Int = -1
@@ -269,6 +290,7 @@ public open class SKNode {
      * children's box; with nothing but such frames, it's a zero-size rect at this node's position.
      */
     public fun calculateAccumulatedFrame(): Rect {
+        if (depthMatrix != null) return projectedAccumulatedFrame()
         var bounds = localBounds.takeIf { it.hasArea }
         for (child in mutableChildren) {
             val frame = child.calculateAccumulatedFrame().takeIf { it.hasArea } ?: continue
@@ -470,6 +492,9 @@ public open class SKNode {
      */
     protected open val localBounds: Rect get() = Rect.Zero
 
+    /** [localBounds], for code outside the node classes. */
+    internal val contentBounds: Rect get() = localBounds
+
     /**
      * Whether [pointInLocalSpace] (already in this node's own local space) falls within
      * [localBounds] — used by touch hit-testing.
@@ -585,10 +610,11 @@ public open class SKNode {
      * position/rotation/scale.
      */
     internal fun localToParent(point: Vector2): Vector2 {
-        val scaledX = point.x * xScale
-        val scaledY = point.y * yScale
-        val cos = cos(zRotation)
-        val sin = sin(zRotation)
+        val local = depthMatrix?.let { projected(it, point) } ?: point
+        val scaledX = local.x * xScale
+        val scaledY = local.y * yScale
+        val cos = cos(rotation)
+        val sin = sin(rotation)
         return Vector2(
             x = position.x + (scaledX * cos - scaledY * sin),
             y = position.y + (scaledX * sin + scaledY * cos),
@@ -600,9 +626,10 @@ public open class SKNode {
      * inverse of [localToParent].
      */
     internal fun parentToLocal(point: Vector2): Vector2 {
+        if (depthMatrix != null) return localAffine().inverse().apply(point)
         val translated = Vector2(point.x - position.x, point.y - position.y)
-        val cos = cos(zRotation)
-        val sin = sin(zRotation)
+        val cos = cos(rotation)
+        val sin = sin(rotation)
         return Vector2(
             x = (translated.x * cos + translated.y * sin) / xScale,
             y = (-translated.x * sin + translated.y * cos) / yScale,
@@ -611,6 +638,7 @@ public open class SKNode {
 
     /** Walks up from this node to its topmost ancestor, transforming [point] into that ancestor's local space. */
     internal fun pointToRootSpace(point: Vector2): Vector2 {
+        if (hasDepthBelowRoot()) return affineToRoot().apply(point)
         var result = point
         var node: SKNode = this
         while (true) {
@@ -625,6 +653,7 @@ public open class SKNode {
      * returns it in this node's space.
      */
     private fun pointFromRootSpace(point: Vector2): Vector2 {
+        if (hasDepthBelowRoot()) return affineToRoot().inverse().apply(point)
         val ancestors = generateSequence(this) { it.parent }.takeWhile { it.parent != null }.toList()
         return ancestors.foldRight(point) { node, acc -> node.parentToLocal(acc) }
     }
@@ -634,7 +663,7 @@ public open class SKNode {
  * Batch form of [SKNode.convertTo]: converts every point in [points] (expressed in this node's
  * local coordinate space) into [node]'s local coordinate space, mathematically identical to
  * calling `points.map { convertTo(it, node) }` -- but each ancestor's
- * `cos(zRotation)`/`sin(zRotation)` (the expensive part of the private `localToParent`/
+ * `cos(rotation)`/`sin(rotation)` (the expensive part of the private `localToParent`/
  * `parentToLocal` [SKNode.convertTo] itself uses) is computed once per ancestor instead of once
  * per point. A single [SKShapeNode] with a curved [SKShapeNode.path] can easily carry a few
  * hundred triangulated vertices, and re-deriving the same trig for every one of them, every
@@ -650,6 +679,11 @@ internal fun SKNode.convertAllTo(
     points: List<Vector2>,
     node: SKNode,
 ): List<Vector2> {
+    if (hasDepthBelowRoot() || node.hasDepthBelowRoot()) {
+        val toRoot = affineToRoot()
+        val fromRoot = node.affineToRoot().inverse()
+        return points.map { fromRoot.apply(toRoot.apply(it)) }
+    }
     val toRoot = transformStepsToRoot()
     val fromRoot = node.transformStepsToRoot()
     return points.map { point ->
@@ -695,7 +729,7 @@ internal fun SKNode.worldTransformVersion(parentVersion: Long): Long {
 
 /** This node's own local-to-parent inputs, with the trig already evaluated — see [convertAllTo]. */
 private fun SKNode.transformStep(): SKNodeTransformStep =
-    SKNodeTransformStep(position, cos(zRotation), sin(zRotation), xScale, yScale)
+    SKNodeTransformStep(position, cos(rotation), sin(rotation), xScale, yScale)
 
 /**
  * This node's chain of [transformStep]s up to (not including) its topmost ancestor, in the same
@@ -713,7 +747,7 @@ private fun SKNode.transformStepsToRoot(): List<SKNodeTransformStep> {
 }
 
 /**
- * One ancestor's local-to-parent/parent-to-local inputs, captured with `cos`/`sin(zRotation)`
+ * One ancestor's local-to-parent/parent-to-local inputs, captured with `cos`/`sin(rotation)`
  * already evaluated — see [convertAllTo].
  */
 private class SKNodeTransformStep(

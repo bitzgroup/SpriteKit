@@ -68,6 +68,8 @@ This project is under active development. Implemented so far:
   `SKTexture.generatingNormalMap`
 - **Warping:** `SKWarpGeometryGrid` on sprites and effect nodes, and the `warp`/`animate(warps)`
   `SKAction`s
+- **3D transforms:** `SKTransformNode`, turning its children about x, y and z and drawing them
+  flattened onto the scene
 
 Every public API has KDoc, and known differences from Apple's SpriteKit are recorded in
 [`docs/API_COMPATIBILITY.md`](docs/API_COMPATIBILITY.md). API still missing is listed in
@@ -314,6 +316,16 @@ val waved =
     )
 flag.warpGeometry = rest
 flag.run(SKAction.repeatForever(SKAction.animate(listOf(waved, rest), listOf(0.5.seconds, 1.seconds))))
+```
+
+### 3D transforms
+
+```kotlin
+// Turn a card a third of the way around its vertical axis; it's drawn narrowed, as seen edge-on.
+val card = SKTransformNode()
+card.addChild(SKSpriteNode(SKTexture(imageNamed = "card.png")))
+card.yRotation = (PI / 3).toFloat()
+scene.addChild(card)
 ```
 
 ## Usage as a git submodule

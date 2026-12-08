@@ -148,10 +148,11 @@ Missing `SKAction` factories (everything else in Apple's list is present):
 
 | Class | Recommendation |
 | --- | --- |
-| ~~`SKSceneDelegate`~~, `SKViewDelegate` | ~~Add (S2)~~ done; add `SKViewDelegate` (V5) |
+| ~~`SKSceneDelegate`~~, ~~`SKViewDelegate`~~ | ~~Add (S2)~~ done; ~~add `SKViewDelegate` (V5)~~ done |
 | ~~`SKReachConstraints`~~ | ~~P3 (N5)~~ done |
 | ~~`SKMutableTexture`~~ | ~~P3 (T3)~~ done |
-| `SKTransformNode`, `SK3DNode`, `SKRenderer` | Record as out of scope (3D transform / SceneKit / Metal) |
+| `SK3DNode`, `SKRenderer` | Record as out of scope (SceneKit / Metal) |
+| ~~`SKTransformNode`~~ | Recorded as out of scope, then done: 3D rotation of a subtree, projected orthographically, recorded on iOS/tvOS simulators (the sample app's `SKTransformNodeParityTests`) — see `API_COMPATIBILITY.md`'s "3D transforms" |
 | ~~`SKRegion`~~ (landed with P5), ~~`SKAttribute`/`SKAttributeValue`~~ (landed with R4), `SKVideoNode`, `SKReferenceNode` | Already recorded as out of scope |
 | ~~`SKWarpGeometry`~~ | Recorded as out of scope, then done: grids on sprites and effect nodes and the warp actions, recorded on iOS/tvOS simulators (the sample app's `SKWarpGeometryParityTests`) — see `API_COMPATIBILITY.md`'s "Warping" |
 | ~~`SKLightNode`~~ | Recorded as out of scope, then done: lighting, normal maps and shadows, recorded on iOS/tvOS simulators (the sample app's `SKLightNodeParityTests`) — see `API_COMPATIBILITY.md`'s "Lighting" |

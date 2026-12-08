@@ -35,7 +35,9 @@ public fun SKNode.nodes(point: Vector2): List<SKNode> {
                 pointInParentSpace.x in bounds.left..bounds.right &&
                     pointInParentSpace.y in bounds.top..bounds.bottom
             if (inside) hits += Triple(child, zPosition, order)
-            visit(child, zPosition)
+            // As on Apple, a transform node's subtree is looked into only within its accumulated
+            // frame: converted in, a point outside it can still land inside a child.
+            if (inside || child.depthMatrix == null) visit(child, zPosition)
         }
     }
 

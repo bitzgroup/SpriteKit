@@ -1259,13 +1259,42 @@ categories recur throughout and are called out once here rather than per item:
   `run(_:completion:)` when it's run on its own (only inside a group or a sequence), though it
   finishes.
 
+## 3D transforms (`SKTransformNode`)
+
+- **A transform node turns its children in 3D as on Apple** (recorded on iOS/tvOS simulators by the
+  sample app's `SKTransformNodeParityTests`, whose model the conversions and the renderer follow).
+  Apple documents little of it:
+  - the rotation is `Rz(z) · Ry(y) · Rx(x)` from `xRotation`, `yRotation` and `zRotation` (or
+    `setEulerAngles`); `setQuaternion`/`setRotationMatrix` set it without changing the three
+    angles, and `eulerAngles()` is read back from it, the y angle within a quarter turn;
+  - children are projected orthographically, through the transpose of the rotation, then the
+    node's scale, rotation and position apply: `zRotation` alone turns children clockwise, a face
+    turned away is drawn mirrored, and `zPosition` only orders drawing;
+  - nested transform nodes compose in 3D: points in the subtree keep their depth, through any
+    nodes in between, until the scene. The matrix differs from the transpose of the rotation in
+    row 0, column 2, which Apple computes from the rotation's quaternion `(w, x, y, z)` as
+    `2w(x − y)` instead of `2(xz − wy)`; it's reproduced, so nested rotations, and points converted
+    into the subtree, come out as Apple's do;
+  - `zRotation` is the 3D rotation's z angle. The rotate actions, constraints, physics and inverse
+    kinematics turn a second, ordinary 2D rotation, applied after the projection, without
+    changing `zRotation`; a copy keeps `zRotation` alone;
+  - `frame` stays unprojected (a zero-size rect at its position) and `calculateAccumulatedFrame()`
+    bounds the projected children;
+  - converting a point into the subtree applies the inverse of its 3D chain to `(x, y, 0)`, which
+    undoes a z rotation exactly but isn't the inverse of converting out otherwise. `nodes(at:)` and
+    `atPoint(_:)` look into the subtree only where the transform node's accumulated frame contains
+    the point, then test each node there with the point converted in.
+- **Apple's SIMD types are small Kotlin types:** `Vector3` for `vector_float3`, `Quaternion`
+  (`real`, `imag`) for `simd_quatf`, with `Quaternion.fromAngle(angle, axis)` for
+  `simd_quatf(angle:axis:)`, and `Matrix3x3` (three columns, `matrix[column, row]`) for
+  `simd_float3x3`, with `Matrix3x3.of(quaternion)` for `simd_float3x3(_:)`.
+
 ## Not implemented
 
 - **`SKEffectNode.filter`** — Core Image, no Android equivalent.
 - **`SKVideoNode`** — no video-texture bridge in this library.
 - **`SKReferenceNode`** file-based scene loading — no equivalent to Apple's `.sks` scene archive
   serialization format.
-- **`SKTransformNode`** — 3D rotation of a 2D subtree (`xRotation`/`yRotation`, quaternions).
 - **`SK3DNode`** — SceneKit content inside a scene; there is no SceneKit on Android.
 - **`SKRenderer`** — rendering a scene into a caller-supplied Metal command buffer; this library
   draws only through `SKView`.
