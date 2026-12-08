@@ -282,15 +282,15 @@ private fun applyTransformEffect(
             node.yScale = from.y + (from.y * kind.dy - from.y) * progress
         }
         is SKActionKind.RotateTo -> {
-            val from = state.captureOnce { node.zRotation }
+            val from = state.captureOnce { node.rotation }
             val delta = if (kind.shortestUnitArc) shortestAngleDelta(from, kind.angle) else kind.angle - from
             // Interpolated back from the target, so the rotation ends exactly on it, as Apple's does.
-            node.zRotation = kind.angle - delta * (1f - progress)
+            node.rotation = kind.angle - delta * (1f - progress)
         }
         is SKActionKind.Reach -> applyReach(state, kind, node, progress)
         is SKActionKind.RotateBy -> {
-            val from = state.captureOnce { node.zRotation }
-            node.zRotation = from + kind.delta * progress
+            val from = state.captureOnce { node.rotation }
+            node.rotation = from + kind.delta * progress
         }
         is SKActionKind.ResizeTo -> applyResize(state, node, progress) { from -> kind.size - from }
         is SKActionKind.ResizeToAxis ->
@@ -407,7 +407,7 @@ private fun applyFollow(
     if (kind.orientToPath) {
         val dx = if (kind.reversedDirection) -tangent[0] else tangent[0]
         val dy = if (kind.reversedDirection) -tangent[1] else tangent[1]
-        if (dx != 0f || dy != 0f) node.zRotation = atan2(dy, dx)
+        if (dx != 0f || dy != 0f) node.rotation = atan2(dy, dx)
     }
 }
 
@@ -516,7 +516,7 @@ private fun applyReach(
     val plan =
         state.captureOnce {
             val joints = reachJoints(node, kind.rootNode)
-            val from = FloatArray(joints.size) { joints[it].zRotation }
+            val from = FloatArray(joints.size) { joints[it].rotation }
             if (joints.isEmpty()) {
                 SKReachPlan(joints, from, from)
             } else {
@@ -525,7 +525,7 @@ private fun applyReach(
             }
         }
     for (i in plan.joints.indices) {
-        plan.joints[i].zRotation =
+        plan.joints[i].rotation =
             if (progress >= 1f) plan.to[i] else plan.from[i] + (plan.to[i] - plan.from[i]) * progress
     }
 }

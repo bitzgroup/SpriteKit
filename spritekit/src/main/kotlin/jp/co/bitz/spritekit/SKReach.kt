@@ -191,7 +191,7 @@ internal fun reachChain(
     var baseAngle = 0f
     var ancestor = root.parent
     while (ancestor?.parent != null) {
-        baseAngle += ancestor.zRotation
+        baseAngle += ancestor.rotation
         ancestor = ancestor.parent
     }
     val base = root.parent?.pointToRootSpace(root.position) ?: root.position
@@ -217,7 +217,7 @@ internal fun reachDurationSeconds(
     if (end === root || velocity <= 0f) return 0.0
     val joints = reachJoints(end, root)
     val chain = reachChain(joints, end)
-    val start = FloatArray(joints.size) { joints[it].zRotation }
+    val start = FloatArray(joints.size) { joints[it].rotation }
     val solved = solveReach(chain, start, target)
     return (reachPathLength(chain, start, solved) / velocity).toDouble()
 }
