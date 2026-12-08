@@ -63,12 +63,6 @@ internal fun gradientNoise(
 
 private fun fade(t: Float): Float = t * t * t * (t * (t * 6 - 15) + 10)
 
-private fun lerp(
-    a: Float,
-    b: Float,
-    t: Float,
-): Float = a + (b - a) * t
-
 /** A well-mixed hash of a lattice point. */
 @Suppress("MagicNumber")
 private fun hash(

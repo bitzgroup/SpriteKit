@@ -1,8 +1,5 @@
 package jp.co.bitz.spritekit
 
-import kotlin.math.cos
-import kotlin.math.sin
-
 // The 3D side of node transforms, which only an [SKTransformNode] brings in. As on Apple (verified
 // on iOS/tvOS simulators), points in a transform node's subtree are carried in 3D, starting at
 // `z = 0`: a transform node maps them through its [SKNode.depthMatrix], then its scale, rotation and
@@ -19,13 +16,7 @@ internal fun projected(
 
 /** This node's local-to-parent map in 3D: its [SKNode.depthMatrix], then scale, rotation, position. */
 internal fun SKNode.localAffine(): SKAffine3 {
-    val cos = cos(rotation)
-    val sin = sin(rotation)
-    val planar =
-        SKAffine3(
-            floatArrayOf(cos * xScale, -sin * yScale, 0f, sin * xScale, cos * yScale, 0f, 0f, 0f, 1f),
-            floatArrayOf(position.x, position.y, 0f),
-        )
+    val planar = transformStep().toAffine()
     val depth = depthMatrix ?: return planar
     return SKAffine3(depth, FloatArray(3)).then(planar)
 }
