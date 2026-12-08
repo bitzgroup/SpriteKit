@@ -25,6 +25,29 @@ internal fun SKNode.localAffine(): SKAffine3 {
 internal fun SKNode.hasDepthBelowRoot(): Boolean =
     generateSequence(this) { it.parent }.takeWhile { it.parent != null }.any { it.depthMatrix != null }
 
+/**
+ * [point] from this node's space into [node]'s, carried in 3D the whole way, or `null` when
+ * neither chain has a transform node below its topmost ancestor. As on Apple (verified on iOS/tvOS
+ * simulators), a point leaving one transform node's subtree for another's keeps its `z`.
+ */
+internal fun SKNode.depthConverted(
+    point: Vector2,
+    node: SKNode,
+): Vector2? {
+    if (!hasDepthBelowRoot() && !node.hasDepthBelowRoot()) return null
+    return affineToRoot().then(node.affineToRoot().inverse()).apply(point)
+}
+
+/** Whether this node or any ancestor, the topmost one included, has a [SKNode.depthMatrix]. */
+internal fun SKNode.hasDepthInChain(): Boolean = generateSequence(this) { it.parent }.any { it.depthMatrix != null }
+
+/**
+ * The map from this node's space to the space above its topmost ancestor, that ancestor's own
+ * transform included, in 3D.
+ */
+internal fun SKNode.affineAboveRoot(): SKAffine3 =
+    generateSequence(this) { it.parent }.fold(SKAffine3.Identity) { map, node -> map.then(node.localAffine()) }
+
 /** The map from this node's space to its topmost ancestor's, in 3D. */
 internal fun SKNode.affineToRoot(): SKAffine3 =
     generateSequence(this) { it.parent }

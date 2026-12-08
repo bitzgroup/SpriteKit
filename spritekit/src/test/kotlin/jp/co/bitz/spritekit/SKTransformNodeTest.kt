@@ -320,4 +320,65 @@ class SKTransformNodeTest {
         assertIs<SKSpriteNode>(scene.atPoint(Vector2(170f, 100f)))
         assertIs<SKTransformNode>(scene.atPoint(Vector2(180f, 180f)))
     }
+
+    /**
+     * Moving a node carries its position in 3D through nested transform nodes, as converting it
+     * does, and a point leaving one transform node's subtree for another's keeps its `z`. The
+     * expected positions are Apple's (recorded on iOS/tvOS simulators).
+     */
+    @Test
+    fun movingANodeCarriesItsPositionLikeConverting() {
+        fun tree(): List<SKNode> {
+            val scene = SKScene(Vector2(200f, 200f))
+            val outer = SKTransformNode()
+            outer.position = Vector2(100f, 100f)
+            outer.xRotation = (PI / 3).toFloat()
+            val between = SKNode()
+            between.position = Vector2(10f, 5f)
+            between.xScale = 0.5f
+            val inner = SKTransformNode()
+            inner.position = Vector2(20f, 0f)
+            inner.yRotation = (PI / 4).toFloat()
+            inner.zRotation = 0.3f
+            scene.addChild(outer)
+            outer.addChild(between)
+            between.addChild(inner)
+            return listOf(scene, outer, between, inner)
+        }
+
+        fun moved(
+            from: (List<SKNode>) -> SKNode,
+            to: (List<SKNode>) -> SKNode,
+            position: Vector2,
+        ): Vector2 {
+            val nodes = tree()
+            val other = SKTransformNode()
+            other.position = Vector2(50f, 60f)
+            other.xRotation = 0.5f
+            other.yRotation = 0.4f
+            nodes[0].addChild(other)
+            val all = nodes + other
+            val node = SKNode()
+            node.position = position
+            from(all).addChild(node)
+            node.moveToParent(to(all))
+            return node.position
+        }
+
+        assertClose(Vector2(153.39253f, 128.79059f), moved({ it[3] }, { it[0] }, Vector2(30f, 20f)))
+        assertClose(Vector2(4.5567f, 6.6433f), moved({ it[0] }, { it[3] }, Vector2(130f, 120f)))
+        assertClose(Vector2(113.6097f, 60.8377f), moved({ it[3] }, { it[4] }, Vector2(30f, 20f)))
+        assertClose(Vector2(125f, 112.5f), moved({ it[2] }, { it[0] }, Vector2(30f, 20f)))
+        assertClose(Vector2(15f, 10f), moved({ it[0] }, { it[1] }, Vector2(130f, 120f)))
+
+        val nodes = tree()
+        val other = SKTransformNode()
+        other.position = Vector2(50f, 60f)
+        other.xRotation = 0.5f
+        other.yRotation = 0.4f
+        nodes[0].addChild(other)
+        assertClose(Vector2(113.6097f, 60.8377f), nodes[3].convertTo(Vector2(30f, 20f), other))
+        assertClose(Vector2(113.6097f, 60.8377f), other.convertFrom(Vector2(30f, 20f), nodes[3]))
+        assertClose(Vector2(113.6097f, 60.8377f), nodes[3].convertAllTo(listOf(Vector2(30f, 20f)), other).single())
+    }
 }

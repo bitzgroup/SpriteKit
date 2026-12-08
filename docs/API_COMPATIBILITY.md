@@ -1281,7 +1281,9 @@ categories recur throughout and are called out once here rather than per item:
   - `frame` stays unprojected (a zero-size rect at its position) and `calculateAccumulatedFrame()`
     bounds the projected children;
   - converting a point into the subtree applies the inverse of its 3D chain to `(x, y, 0)`, which
-    undoes a z rotation exactly but isn't the inverse of converting out otherwise. `nodes(at:)` and
+    undoes a z rotation exactly but isn't the inverse of converting out otherwise. A point going
+    from one transform node's subtree into another's keeps its `z` in between, and
+    `moveToParent` carries a position the same way. `nodes(at:)` and
     `atPoint(_:)` look into the subtree only where the transform node's accumulated frame contains
     the point, then test each node there with the point converted in.
 - **Apple's SIMD types are small Kotlin types:** `Vector3` for `vector_float3`, `Quaternion`

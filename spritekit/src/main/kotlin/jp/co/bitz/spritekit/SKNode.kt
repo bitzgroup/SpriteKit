@@ -273,13 +273,13 @@ public open class SKNode {
     public fun convertTo(
         point: Vector2,
         node: SKNode,
-    ): Vector2 = node.pointFromRootSpace(pointToRootSpace(point))
+    ): Vector2 = depthConverted(point, node) ?: node.pointFromRootSpace(pointToRootSpace(point))
 
     /** Converts [point], expressed in [node]'s local coordinate space, into this node's local coordinate space. */
     public fun convertFrom(
         point: Vector2,
         node: SKNode,
-    ): Vector2 = pointFromRootSpace(node.pointToRootSpace(point))
+    ): Vector2 = node.depthConverted(point, this) ?: pointFromRootSpace(node.pointToRootSpace(point))
 
     /**
      * The bounding box containing this node's own content (none, for a plain [SKNode] — see
@@ -667,9 +667,8 @@ internal fun SKNode.convertAllTo(
     node: SKNode,
 ): List<Vector2> {
     if (hasDepthBelowRoot() || node.hasDepthBelowRoot()) {
-        val toRoot = affineToRoot()
-        val fromRoot = node.affineToRoot().inverse()
-        return points.map { fromRoot.apply(toRoot.apply(it)) }
+        val map = affineToRoot().then(node.affineToRoot().inverse())
+        return points.map(map::apply)
     }
     val toRoot = transformStepsToRoot()
     val fromRoot = node.transformStepsToRoot()

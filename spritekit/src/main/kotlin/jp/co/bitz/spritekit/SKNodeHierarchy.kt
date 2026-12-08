@@ -20,19 +20,24 @@ public fun SKNode.inParentHierarchy(parent: SKNode): Boolean =
  * place — Apple's `move(toParent:)`. Only [SKNode.position] is converted; [SKNode.zRotation] and
  * the scale keep their local values, as on Apple (verified on iOS/tvOS simulators). The position is
  * carried through every ancestor's transform on both sides, each tree's topmost node included
- * (for a scene, whose own transform is normally the identity, that's scene space) — so moving
+ * (for a scene, whose own transform is normally the identity, that's scene space), in 3D through
+ * any [SKTransformNode]s, as [SKNode.convertTo] carries points — so moving
  * between two separate trees treats the space above their roots as shared, and a node with no
  * parent has its position taken as already being in that space.
  */
 public fun SKNode.moveToParent(parent: SKNode) {
-    val sharedPosition =
-        generateSequence(this.parent) {
-            it.parent
-        }.fold(position) { point, node -> node.localToParent(point) }
+    val from = this.parent
     removeFromParent()
     position =
-        generateSequence(parent) {
-            it.parent
-        }.toList().foldRight(sharedPosition) { node, point -> node.parentToLocal(point) }
+        if (from?.hasDepthInChain() == true || parent.hasDepthInChain()) {
+            val up = from?.affineAboveRoot() ?: SKAffine3.Identity
+            up.then(parent.affineAboveRoot().inverse()).apply(position)
+        } else {
+            val shared = ancestry(from).fold(position) { point, node -> node.localToParent(point) }
+            ancestry(parent).toList().foldRight(shared) { node, point -> node.parentToLocal(point) }
+        }
     parent.addChild(this)
 }
+
+/** [node] and its ancestors, nearest first; none for `null`. */
+private fun ancestry(node: SKNode?): Sequence<SKNode> = generateSequence(node) { it.parent }
