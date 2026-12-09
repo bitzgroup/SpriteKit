@@ -45,6 +45,7 @@ Priorities:
 | ~~B2~~ | ~~`SKView.onResume()` force-unpauses the scene~~ | **Not a bug — matches Apple.** Verified on an iOS simulator: Apple's `SKView` also un-pauses a scene paused via `scene.isPaused` when the app returns to the foreground; only a paused *view* stays paused. `onResume` now leaves a paused view (V1) paused, and the behavior is documented. | P0 |
 | ~~B3~~ | ~~`API_COMPATIBILITY.md` is stale on `SKNode.isPaused`~~ | **Done** — entry rewritten. | P1 |
 | ~~B4~~ | ~~`SKScene.update` shape is undocumented and contradicts the docs~~ | **Done** — `update(deltaTime: Duration)` stays and is documented as a deviation; the contradicting "Durations" bullet is fixed. | P1 |
+| B5 | `SKView` can deadlock when its surface is resized | **Open.** The UI thread and the render thread can end up waiting on each other inside `GLSurfaceView` itself, freezing the view (and the app) for good. Fixing it means replacing `GLSurfaceView`'s render thread and EGL management — see section 2.10. | P0 |
 
 ## 2. Missing API, by subsystem
 
@@ -190,6 +191,55 @@ view nothing is ever shown on top of. The `SKBlendMode.Alpha` blend now also acc
 alpha in premultiplied form (`glBlendFuncSeparate`), which is required for correct translucency and
 changes nothing visible on an opaque view.
 
+### 2.10 Finding: `SKView` deadlocks on surface resize (2026-12-09)
+
+A host app reported that toggling the system dark theme left its game screen black or gray and
+unresponsive until the app was force-quit. A thread dump taken in the hung state showed two
+threads each waiting for the other to finish:
+
+- **UI thread:** in `GLSurfaceView.surfaceChanged`, inside `GLThread.onWindowResize`, waiting with
+  no time limit for the render thread to finish drawing one frame at the new size.
+- **Render thread:** in `eglSwapBuffers`, inside `BLASTBufferQueue::onFrameAvailable`, waiting for
+  a sync that the UI thread has to complete.
+
+Two things in that host app made it more likely, neither of them wrong in itself:
+
+- When the `Activity` is recreated (as a theme change does), the new `SKView` is resized three to
+  four times in quick succession (827 → 834 → 970 → 904 px) as the window insets
+  (`WindowInsets.safeDrawing`) the surrounding UI pads around settle.
+- The scene regenerates large procedural textures on the render thread at every size change, so
+  each resize keeps the render thread busy longer, widening the window for the deadlock.
+
+The wait that never ends is in AOSP's `GLSurfaceView`, not in this library: `SKView`'s own
+`onSurfaceChanged` only updates the viewport and the scene size. `GLSurfaceView`'s render thread
+(`GLThread`) is private, so a subclass such as `SKView` has no way to change how
+`surfaceChanged` waits for it.
+
+**Options considered:**
+
+- **(a) Copy AOSP's `GLSurfaceView` into this library and give the resize wait a time limit.**
+  Smallest change, but a time limit only bounds the stall: every resize can still block the UI
+  thread for up to the limit, and several resizes in a row add up toward an ANR. It also brings
+  about 2,000 lines of Apache 2.0 code (with its license notices) into this MIT-licensed library,
+  and leaves it tracking AOSP's changes to that file.
+- **(b) Own the render thread and the EGL lifecycle in `SKView`.** The UI thread only hands the new
+  size to the render thread and returns, never waiting for a frame; a redraw request is answered
+  asynchronously (`SurfaceHolder.Callback2.surfaceRedrawNeededAsync`). This removes the cycle
+  rather than bounding it. It also means `SKView` must handle EGL context loss, pause/resume,
+  surface destruction and re-creation, the `runOnGLThread` queue, and frame pacing itself — all of
+  which `GLSurfaceView` provides today — and `SKView` would no longer be a `GLSurfaceView`
+  subclass, which host apps can see.
+
+**Recommendation: (b).** Owning the render thread is also what section 2.9 found a `TextureView`
+core would need, so it reopens that decision: once `SKView` owns its render thread, a
+`TextureView`-backed view becomes possible, lifting the `allowsTransparency` limitation. The
+choice between (a) and (b), and so whether to revisit section 2.9's decision to keep
+`GLSurfaceView`, is the maintainers' to make.
+
+Until a fix lands, a host app can make the deadlock less likely (though not impossible) by not
+regenerating expensive resources on the render thread at every size change — for example, only
+once the size has settled.
+
 ## 3. Renderer infrastructure that gates the P3 items
 
 Several recorded deviations share two missing renderer capabilities. Building them once unblocks
@@ -218,6 +268,8 @@ Each step is one `feature/*` branch and PR against `develop`, with the matching
 6. ~~**Physics queries** — P1, P2.~~ Done, plus the physics-units fix it surfaced.
 7. **Second tier** — the P2 rows above, driven by what host apps actually hit.
 8. **Renderer infrastructure** — R1–R4, then the P3 rows they unblock.
+9. **`SKView` render thread** — B5: once the maintainers choose between section 2.10's options,
+   fix the resize deadlock; with option (b), revisit section 2.9 in the same work.
 
 Steps 1–2 are what a host app adding Android TV support touches; steps 3–6 are what any
 ordinary SpriteKit port will reach for next.
