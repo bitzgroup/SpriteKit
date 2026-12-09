@@ -10,6 +10,8 @@ package jp.co.bitz.spritekit
  * pausing either, or presenting another scene, stops it and silences the scene's audio nodes;
  * resuming starts it again, even after the app [pause]d it itself.
  * [SKAction.playSoundFileNamed] clips don't play through it.
+ *
+ * @since 0.6.0
  */
 public class SKAudioEngine internal constructor(
     private val scene: SKScene,
@@ -53,7 +55,11 @@ public class SKAudioEngine internal constructor(
     }
 }
 
-/** The mix of a scene's audio — Apple's `AVAudioMixerNode`, as `SKScene.audioEngine.mainMixerNode`. */
+/**
+ * The mix of a scene's audio — Apple's `AVAudioMixerNode`, as `SKScene.audioEngine.mainMixerNode`.
+ *
+ * @since 0.6.0
+ */
 public class SKAudioMixerNode internal constructor() {
     /**
      * The volume the whole mix plays at, `0` to `1` (the default). As on Apple (verified on

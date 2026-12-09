@@ -154,6 +154,8 @@ public open class SKScene(
     /**
      * The engine every [SKAudioNode] in this scene plays through — Apple's `audioEngine`. The
      * [SKView] presenting the scene runs it; see [SKAudioEngine].
+     *
+     * @since 0.6.0
      */
     public val audioEngine: SKAudioEngine = SKAudioEngine(this)
 
