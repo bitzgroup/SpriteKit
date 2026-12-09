@@ -151,6 +151,12 @@ public open class SKScene(
      */
     public var listener: SKNode? = null
 
+    /**
+     * The engine every [SKAudioNode] in this scene plays through — Apple's `audioEngine`. The
+     * [SKView] presenting the scene runs it; see [SKAudioEngine].
+     */
+    public val audioEngine: SKAudioEngine = SKAudioEngine(this)
+
     /** This scene's rigid-body simulation -- gravity/speed plus whatever [SKNode.physicsBody]s are in the tree. */
     public val physicsWorld: SKPhysicsWorld = SKPhysicsWorld().also { it.scene = this }
 

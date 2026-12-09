@@ -59,8 +59,9 @@ This project is under active development. Implemented so far:
 - **Input:** `SKNode` touch dispatch, remote/game-controller `presses*` input, node focus
   (`focusBehavior`), point queries, and view ↔ scene coordinate conversion
 - **Transitions:** `SKTransition`, `SKView.presentScene(_:transition:)`
-- **Audio:** `SKAudioNode` (positional, with `SKScene.listener`), the `play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/
-  `playSoundFileNamed` `SKAction`s
+- **Audio:** `SKAudioNode` (positional, with `SKScene.listener`), `SKScene.audioEngine` (main
+  mixer volume, silenced while paused), the `play`/`pause`/`stop`/`changeVolume`/
+  `changePlaybackRate`/`stereoPan`/`changeReverb`/`playSoundFileNamed` `SKAction`s
 - **Shaders:** `SKShader`/`SKUniform`/`SKAttribute` on sprites, shapes, emitters and effect nodes
   (scenes included), with Apple's built-in shader symbols, plus the built-in `SKShader.grayscale`
   example
@@ -268,6 +269,8 @@ val music = SKAudioNode(fileNamed = "theme.mp3")
 scene.addChild(music) // autoplayLooped defaults to true
 
 ship.run(SKAction.playSoundFileNamed("laser.wav", waitForCompletion = false))
+
+scene.audioEngine.mainMixerNode.outputVolume = 0.5f // the whole scene's audio, at half volume
 ```
 
 ### Shaders

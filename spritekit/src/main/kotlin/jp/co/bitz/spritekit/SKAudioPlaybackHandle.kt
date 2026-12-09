@@ -1,5 +1,7 @@
 package jp.co.bitz.spritekit
 
+import kotlin.time.Duration
+
 /**
  * A single playing/paused/stopped audio clip — the seam between [SKAudioNode]/audio [SKAction]s
  * and the real playback backend (`SKAudioPlayback.kt`, `android.media.MediaPlayer`-backed), kept
@@ -94,3 +96,32 @@ private object NoOpAudioPlaybackHandle : SKAudioPlaybackHandle {
 
     override fun setLooping(looping: Boolean) {}
 }
+
+/**
+ * Plays [SKAction.playSoundFileNamed] clips: fire-and-forget, any number at once, with as little
+ * delay as the platform allows — the seam in front of `SKAudioPlayback.kt`'s `SoundPool`-backed
+ * player.
+ */
+internal interface SKSoundEffectPlayer {
+    /** Starts loading [clip], so that playing it later starts without delay. */
+    fun preload(clip: String)
+
+    /** Plays [clip] once, loading it first if it isn't loaded yet. */
+    fun play(clip: String)
+}
+
+/**
+ * Which [SKSoundEffectPlayer] [SKAction.playSoundFileNamed] uses: by default, `SKAudioPlayback.kt`'s
+ * `SoundPool`-backed player, made on first use once an application `Context` is known (see
+ * `SKBundle`), and doing nothing before that. Tests swap in their own.
+ */
+internal var soundEffectPlayer: SKSoundEffectPlayer = SKBundleSoundEffectPlayer
+
+/**
+ * The length of [clip], or `null` if it can't be read — what a waiting
+ * [SKAction.playSoundFileNamed] lasts. By default read through `SKAudioPlayback.kt` once an
+ * application `Context` is known (see `SKBundle`), and `null` before that. Tests swap in their own.
+ */
+internal var audioClipDuration: (
+    clip: String,
+) -> Duration? = { clip -> SKBundle.context?.let { clipDuration(it, clip) } }

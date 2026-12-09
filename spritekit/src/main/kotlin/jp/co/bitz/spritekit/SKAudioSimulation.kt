@@ -34,15 +34,18 @@ private fun positionInRootSpace(node: SKNode): Vector2 = node.parent?.pointToRoo
 
 /**
  * Fades every [SKAudioNode] in [scene] by its distance from [SKScene.listener] (see
- * [audioAttenuation]), then starts each one whose [SKAudioNode.autoplayLooped] is `true` and
- * hasn't already auto-started -- called once per frame by [SKView], alongside `stepTileMaps`.
- * Autoplay only triggers once per node's lifetime in the tree, matching Apple's "plays
- * automatically once added to the scene" contract (not a continuous re-trigger if later
- * paused/stopped).
+ * [audioAttenuation]) and by its scene's main mixer volume, then gives each one whose
+ * [SKAudioNode.autoplayLooped] is `true` its autoplay -- called once per frame by [SKView],
+ * alongside `stepTileMaps`. A node gets one autoplay each time it joins the scene, as on Apple
+ * (verified on iOS/tvOS simulators), not a continuous re-trigger if later paused/stopped; one
+ * that joins while the scene's engine is paused misses it.
  */
 internal fun stepAudioNodes(scene: SKScene) {
+    val engine = scene.audioEngine
+    engine.syncMembers()
     val listener = scene.listener?.let(::positionInRootSpace) ?: Vector2.Zero
     for (audioNode in collectAudioNodes(scene)) {
+        audioNode.mixerVolume = engine.mainMixerNode.outputVolume
         audioNode.attenuation =
             if (audioNode.isPositional) {
                 val position = positionInRootSpace(audioNode)
@@ -52,7 +55,7 @@ internal fun stepAudioNodes(scene: SKScene) {
             }
         if (audioNode.autoplayLooped && !audioNode.hasAutoStarted) {
             audioNode.hasAutoStarted = true
-            audioNode.play()
+            if (engine.isRunning) audioNode.play()
         }
     }
 }

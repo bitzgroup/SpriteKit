@@ -1119,10 +1119,27 @@ categories recur throughout and are called out once here rather than per item:
   (Apple's `SKAudioNode(url:)` case) is used as-is. Uncompressed assets (aapt's default for audio
   formats) play straight from the APK; a compressed one is copied into `cacheDir` once first.
   `SKAudioNode` has no public `path` property, matching Apple.
-- **`MediaPlayer`-backed only, no `SoundPool`** — including for `SKAction.playSoundFileNamed`
-  (typically a `SoundPool` use case on Apple/elsewhere, for short fire-and-forget sound effects).
-  One `MediaPlayer` per `SKAudioNode` matches Apple's own persistent 1:1 node-to-player model more
-  directly than `SoundPool`'s shared-pool model would.
+- **One `MediaPlayer` per `SKAudioNode`, one shared `SoundPool` for
+  `SKAction.playSoundFileNamed`.** A persistent player per node matches Apple's own 1:1
+  node-to-player model; the short fire-and-forget clips go through a `SoundPool`, which decodes
+  each clip once (as soon as the action is made) and then starts it with little delay, any number
+  at once. A clip `SoundPool` can't load (a URL, or one too long for it) plays through its own
+  `MediaPlayer` instead.
+- **`SKScene.audioEngine` is Apple's, recorded on iOS/tvOS simulators**, without `AVAudioEngine`
+  behind it: each scene has its own `SKAudioEngine`, with an `isRunning`, `start()`/`pause()`, and
+  a `mainMixerNode` whose `outputVolume` (clamped to `0…1`) scales every `SKAudioNode` in the
+  scene linearly. The `SKView` runs a scene's engine only while it presents the scene and neither
+  the view nor the scene is paused — so pausing either, presenting another scene, or the app going
+  to the background silences the scene's audio nodes, and they resume as they were when it runs
+  again (also undoing the app's own `pause()`). An `SKAudioNode` taken out of the scene stops, and
+  plays again (`autoplayLooped`) when added back; one added while the engine is paused misses its
+  autoplay, as on Apple. Only `mainMixerNode.outputVolume` is mirrored, not the rest of
+  `AVAudioEngine`'s graph. `playSoundFileNamed` clips don't go through the engine, as on Apple.
+- **`SKAudioNode.stereoPan`/`reverbBlend` and the `stereoPanTo`/`stereoPanBy`/`changeReverbTo`/
+  `changeReverbBy` actions move their values, clamped to `-1…1` and `0…1`, but change nothing
+  heard** — as on Apple (recorded on iOS/tvOS simulators), whose audio nodes play through a 3D
+  environment mixer that ignores `pan` and has its reverb off. They're extension functions on
+  `SKAction.Companion`, called the same way as the other actions.
 - **Positional audio** (`SKAudioNode.isPositional`, `SKScene.listener`) is Apple's, recorded on
   iOS/tvOS simulators: an `SKAudioNode`'s sound fades with its distance from the listener's
   position in the scene — or from the listener's own position if it isn't in the scene, or from
@@ -1131,10 +1148,11 @@ categories recur throughout and are called out once here rather than per item:
   `anchorPoint` and the listener's rotation change nothing, and there's no panning between the
   left and right channels. Deviation: on Apple's simulators `isPositional = false` changes
   nothing; here such a node plays unfaded, as Apple documents. The fade is updated once a frame.
-- **`SKAction.playSoundFileNamed`'s reported `duration` is always `0`** — the real clip length
-  isn't known until `MediaPlayer` actually starts playing it, so unlike every other `SKAction`,
-  its progress isn't duration-driven; `waitForCompletion` instead polls the underlying player's
-  `isPlaying` state each frame.
+- **`SKAction.playSoundFileNamed`'s `duration` is Apple's** (recorded on iOS/tvOS simulators):
+  with `waitForCompletion = true` it's the clip's length, read from the file's metadata as soon as
+  the action is made, and the action finishes after it like any other duration-driven action (so
+  it waits longer while its node or view is paused); otherwise, or for a clip that can't be read,
+  it's `0`.
 - **Playback failures are silently absorbed**, not surfaced as errors — every `MediaPlayer` call
   (`setDataSource`, `prepare`, `start`, ...) is wrapped in a catch-and-ignore, so a bad path or a
   player in the wrong state can't crash the render thread; there's no delegate/callback equivalent
