@@ -259,6 +259,9 @@ public class SKView
             }
 
         private var transitionFromScene: SKScene? = null
+
+        /** The scene whose [SKScene.audioEngine] this view last started — see [syncSceneAudio]. */
+        private var audibleScene: SKScene? = null
         private var transitionSpec: SKTransition? = null
         private var transitionElapsed: Duration = Duration.ZERO
 
@@ -310,6 +313,20 @@ public class SKView
                     if (transition.pausesIncomingScene) scene.isPaused = true
                 }
             }
+        }
+
+        /**
+         * Runs the presented scene's [SKScene.audioEngine] only while neither this view nor the
+         * scene is paused, and stops the engine of a scene that's no longer presented — as Apple
+         * does (verified on iOS/tvOS simulators). Starting it again also undoes the app's own
+         * [SKAudioEngine.pause]. Must only be called on the render thread.
+         */
+        private fun syncSceneAudio() {
+            val audible = currentScene?.takeIf { !isPaused && !it.isPaused }
+            if (audible === audibleScene) return
+            audibleScene?.audioEngine?.pause()
+            audible?.audioEngine?.start()
+            audibleScene = audible
         }
 
         /**
@@ -453,7 +470,10 @@ public class SKView
          * from the host's `Activity`/`Fragment` `onPause` (the Compose wrapper does this itself).
          */
         override fun onPause() {
-            runOnGLThread { currentScene?.isPaused = true }
+            runOnGLThread {
+                currentScene?.isPaused = true
+                syncSceneAudio()
+            }
             isRenderThreadRunning = false
             super.onPause()
         }
@@ -690,6 +710,7 @@ public class SKView
             }
 
             override fun onDrawFrame(gl: GL10) {
+                syncSceneAudio()
                 val now = System.nanoTime()
                 frameRateMeter.tick(now)
                 val delegate = delegate

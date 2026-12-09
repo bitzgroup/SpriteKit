@@ -1,6 +1,7 @@
 package jp.co.bitz.spritekit
 
 import android.graphics.Path
+import kotlin.reflect.KMutableProperty1
 import kotlin.time.Duration
 
 /** What an [SKAction] actually does — its "body," evaluated by [stepAction]. Not part of the public API. */
@@ -113,6 +114,14 @@ internal sealed class SKActionKind {
 
     data class ChangePlaybackRateTo(val rate: Float) : SKActionKind()
 
+    /** Moves an [SKAudioNode]'s [property]; a `relative` value is added to the one it starts from. */
+    data class AudioValue(val property: SKAudioValue, val value: Float, val relative: Boolean) :
+        SKActionKind(),
+        SKSelfReversingKind {
+        /** The by form reversed to its negation; the to form unchanged, like the other to actions. */
+        override fun reversedKind(): SKActionKind = if (relative) copy(value = 0f - value) else this
+    }
+
     /**
      * Pushes a body by [impulse] at [at] (scene coordinates; `null` for its center of mass), spread
      * over the action as its eased progress advances. A force is passed as its impulse over the
@@ -136,7 +145,11 @@ internal sealed class SKActionKind {
     data class StrengthTo(val strength: Float) : SKActionKind()
 
     /** A multiplicative factor. */
-    data class StrengthBy(val factor: Float) : SKActionKind()
+    data class StrengthBy(val factor: Float) :
+        SKActionKind(),
+        SKSelfReversingKind {
+        override fun reversedKind(): SKActionKind = StrengthBy(1f / factor)
+    }
 
     /** Apple's `falloff(to:)`/`falloff(by:)`, which leave a field's falloff as it is and never finish. */
     data object Falloff : SKActionKind()
@@ -166,9 +179,22 @@ internal fun SKActionKind.reversed(): SKActionKind =
         is SKActionKind.Sequence -> SKActionKind.Sequence(actions.reversed().map { it.reversed() })
         is SKActionKind.Group -> SKActionKind.Group(actions.map { it.reversed() })
         is SKActionKind.Repeat -> SKActionKind.Repeat(action.reversed(), count)
-        is SKActionKind.StrengthBy -> SKActionKind.StrengthBy(1f / factor)
+        is SKSelfReversingKind -> reversedKind()
         // Apple's reversed charge and strength-to actions change nothing; its reversed mass actions
         // trap. Here all of them wait out their duration.
         is SKActionKind.ChangeMass, is SKActionKind.ChangeCharge, is SKActionKind.StrengthTo -> SKActionKind.Wait
         else -> this
     }
+
+/** An [SKActionKind] that knows its own [reversed] form. */
+internal interface SKSelfReversingKind {
+    fun reversedKind(): SKActionKind
+}
+
+/** The [SKAudioNode] values [SKActionKind.AudioValue] moves. */
+internal enum class SKAudioValue(
+    val property: KMutableProperty1<SKAudioNode, Float>,
+) {
+    StereoPan(SKAudioNode::stereoPan),
+    ReverbBlend(SKAudioNode::reverbBlend),
+}

@@ -140,8 +140,8 @@ private fun stepRepeat(
     return if (finished) remaining else null
 }
 
-// Early returns cover PlaySoundFileNamed's and Falloff's special (non-duration-based) paths and the
-// zero-duration instant-effect case, ahead of the normal progress-based path below.
+// Early returns cover Falloff's special (never-finishing) path and the zero-duration
+// instant-effect case, ahead of the normal progress-based path below.
 @Suppress("ReturnCount")
 private fun stepLeaf(
     state: SKActionState,
@@ -150,7 +150,6 @@ private fun stepLeaf(
 ): Duration? {
     val action = state.action
     val kind = action.kind
-    if (kind is SKActionKind.PlaySoundFileNamed) return stepPlaySound(state, kind, availableTime)
     if (kind is SKActionKind.Falloff) return null // never finishes, as on Apple
     val duration =
         if (kind is SKActionKind.WaitRange) {
@@ -172,24 +171,6 @@ private fun stepLeaf(
     applyLeafEffect(state, action.kind, node, curve(progress), clampedElapsed)
     state.elapsed = clampedElapsed
     return if (finished) requestedElapsed - duration else null
-}
-
-/**
- * [SKActionKind.PlaySoundFileNamed] has no fixed [SKAction.duration] to drive progress from (its
- * real clip length isn't known ahead of time), so it bypasses [stepLeaf]'s normal duration-based
- * path entirely: starts the clip once (cached via [SKActionState.captureOnce]), finishes
- * immediately if [SKActionKind.PlaySoundFileNamed.waitForCompletion] is `false`, or keeps
- * returning `null` (still running) each frame until the clip actually stops playing.
- */
-private fun stepPlaySound(
-    state: SKActionState,
-    kind: SKActionKind.PlaySoundFileNamed,
-    availableTime: Duration,
-): Duration? {
-    val handle =
-        state.captureOnce { audioPlaybackFactory.create(kind.path, releaseOnCompletion = true).also { it.play() } }
-    if (!kind.waitForCompletion) return availableTime
-    return if (handle.isPlaying) null else availableTime
 }
 
 @Suppress("CyclomaticComplexMethod") // one branch per SKActionKind case; splitting further would obscure, not clarify
@@ -228,9 +209,8 @@ private fun applyLeafEffect(
         is SKActionKind.Stop -> (node as? SKAudioNode)?.stop()
         is SKActionKind.ChangeVolumeTo -> applyChangeVolume(state, kind, node, progress)
         is SKActionKind.ChangePlaybackRateTo -> applyChangePlaybackRate(state, kind, node, progress)
-        // Handled specially by stepPlaySound (no fixed duration to drive progress from);
-        // never reaches here.
-        is SKActionKind.PlaySoundFileNamed -> Unit
+        is SKActionKind.PlaySoundFileNamed -> state.captureOnce { soundEffectPlayer.play(kind.path) }
+        is SKActionKind.AudioValue -> applyAudioValue(state, kind, node, progress)
         // Composite kinds are handled by stepAction's own dispatch, and transform kinds by
         // applyTransformEffect; neither reaches this `when`.
         else -> Unit
@@ -315,6 +295,20 @@ private fun applyChangeVolume(
     val audio = node as? SKAudioNode ?: return
     val from = state.captureOnce { audio.volume }
     audio.volume = from + (kind.volume - from) * progress
+}
+
+/** Moves the audio node's value to [SKActionKind.AudioValue.value], or by it, as [progress] advances. */
+private fun applyAudioValue(
+    state: SKActionState,
+    kind: SKActionKind.AudioValue,
+    node: SKNode,
+    progress: Float,
+) {
+    val audio = node as? SKAudioNode ?: return
+    val property = kind.property.property
+    val from = state.captureOnce { property.get(audio) }
+    val target = if (kind.relative) from + kind.value else kind.value
+    property.set(audio, from + (target - from) * progress)
 }
 
 private fun applyChangePlaybackRate(

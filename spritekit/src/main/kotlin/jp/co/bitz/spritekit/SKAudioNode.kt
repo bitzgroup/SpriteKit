@@ -14,7 +14,9 @@ package jp.co.bitz.spritekit
  *
  * As on Apple (verified on iOS/tvOS simulators), the sound fades with the node's distance from
  * [SKScene.listener], measured in the scene: full within 60 points, `60 / distance` beyond, and
- * no fainter than at 400 points. There's no panning between the left and right channels.
+ * no fainter than at 400 points. There's no panning between the left and right channels. It plays
+ * through its scene's [SKScene.audioEngine]: silent while that isn't running, scaled by its main
+ * mixer's volume, and stopped when the node leaves the scene.
  */
 public class SKAudioNode(
     internal val fileNamed: String,
@@ -48,7 +50,37 @@ public class SKAudioNode(
             handle?.setVolume(effectiveVolume)
         }
 
-    private val effectiveVolume: Float get() = volume * attenuation
+    /** The scene's [SKAudioMixerNode.outputVolume] — set each frame by `stepAudioNodes`. */
+    internal var mixerVolume: Float = 1f
+        set(value) {
+            if (field == value) return
+            field = value
+            handle?.setVolume(effectiveVolume)
+        }
+
+    private val effectiveVolume: Float get() = volume * attenuation * mixerVolume
+
+    /**
+     * Where the sound sits between the left (`-1`) and right (`1`) channels — the `pan` Apple's
+     * [SKAction.stereoPanTo]/[SKAction.stereoPanBy] change. Defaults to `0`. As on Apple (verified
+     * on iOS/tvOS simulators), whose audio nodes play through a 3D environment mixer that ignores
+     * it, it changes nothing that's heard.
+     */
+    public var stereoPan: Float = 0f
+        set(value) {
+            field = value.coerceIn(-1f, 1f)
+        }
+
+    /**
+     * How much of the sound goes to reverb, `0` to `1` — the `reverbBlend` Apple's
+     * [SKAction.changeReverbTo]/[SKAction.changeReverbBy] change. Defaults to `0`. As on Apple
+     * (verified on iOS/tvOS simulators), whose scene audio has its reverb off, it changes nothing
+     * that's heard.
+     */
+    public var reverbBlend: Float = 0f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+        }
 
     /** Playback speed multiplier. `1` is normal speed. Defaults to `1`. */
     public var playbackRate: Float = 1f
@@ -67,33 +99,68 @@ public class SKAudioNode(
         target.isPositional = isPositional
         target.volume = volume
         target.playbackRate = playbackRate
+        target.stereoPan = stereoPan
+        target.reverbBlend = reverbBlend
     }
 
     /** Whether this clip is currently playing. */
     public val isPlaying: Boolean get() = handle?.isPlaying ?: false
 
     /**
-     * Whether [autoplayLooped] has already triggered once for this node — see
+     * Whether [autoplayLooped] has already had its chance since this node joined its scene — see
      * `SKAudioSimulation.kt`. Not part of the public API.
      */
     internal var hasAutoStarted: Boolean = false
 
     private var handle: SKAudioPlaybackHandle? = null
 
+    /** The engine of the scene this node is in, if any. */
+    private var engine: SKAudioEngine? = null
+
+    /** Whether to play once [engine] starts again: it was playing, or asked to, while stopped. */
+    private var resumesWithEngine: Boolean = false
+
     /** Starts (or resumes) playback — Apple's `SKAction.play()`. */
     internal fun play() {
         val activeHandle = handle ?: newHandle().also { handle = it }
-        activeHandle.play()
+        if (engine?.isRunning == false) resumesWithEngine = true else activeHandle.play()
     }
 
     /** Pauses playback in place — Apple's `SKAction.pause()`. */
     internal fun pause() {
+        resumesWithEngine = false
         handle?.pause()
     }
 
     /** Stops playback and rewinds to the start — Apple's `SKAction.stop()`. */
     internal fun stop() {
+        resumesWithEngine = false
         handle?.stop()
+    }
+
+    /** This node is now in the scene [engine] plays. */
+    internal fun joinedEngine(engine: SKAudioEngine) {
+        this.engine = engine
+    }
+
+    /** This node has left its scene: it stops, and gets its autoplay again if it comes back. */
+    internal fun leftEngine() {
+        engine = null
+        hasAutoStarted = false
+        stop()
+    }
+
+    /** Its scene's engine has stopped: silence this node until it starts again. */
+    internal fun engineStopped() {
+        resumesWithEngine = handle?.isPlaying == true
+        handle?.pause()
+    }
+
+    /** Its scene's engine has started again. */
+    internal fun engineStarted() {
+        if (!resumesWithEngine) return
+        resumesWithEngine = false
+        handle?.play()
     }
 
     private fun newHandle(): SKAudioPlaybackHandle =
