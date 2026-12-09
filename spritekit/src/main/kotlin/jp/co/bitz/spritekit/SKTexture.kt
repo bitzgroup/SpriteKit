@@ -171,6 +171,34 @@ public open class SKTexture internal constructor(
         return SKTexturePixels(width, height, bytes)
     }
 
+    /**
+     * A normal map of this texture, for an [SKSpriteNode.normalTexture] — Apple's
+     * `generatingNormalMap()`. Acts like `generatingNormalMap(0f, 12f)`, as Apple's does (recorded
+     * on iOS/tvOS simulators).
+     *
+     * @since 0.6.0
+     */
+    public fun generatingNormalMap(): SKTexture = generatingNormalMap(0f, DEFAULT_NORMAL_MAP_CONTRAST)
+
+    /**
+     * A normal map of this texture, the same size, for an [SKSpriteNode.normalTexture] — Apple's
+     * `generatingNormalMap(withSmoothness:contrast:)`. It treats the texture's brightness (its
+     * Rec. 601 luma) as height: each texel faces down the slope there, times [contrast]. As on
+     * Apple (recorded on iOS/tvOS simulators) when [withSmoothness] is `0`; above that, the slopes
+     * are first smoothed over up to four texels either side, the most from `1` on, as Apple's are,
+     * but by this port's own rule, so the texels differ from Apple's.
+     *
+     * @since 0.6.0
+     */
+    public fun generatingNormalMap(
+        withSmoothness: Float,
+        contrast: Float,
+    ): SKTexture {
+        val pixels = fieldPixels()
+        val bytes = normalMapPixels(pixels.width, pixels.height, withSmoothness, contrast, pixels::lumaAt)
+        return SKTexture(bitmapFromPixelData(ByteBuffer.wrap(bytes), pixels.width, pixels.height, flipped = true))
+    }
+
     /** How this texture is sampled when scaled. Defaults to [SKTextureFilteringMode.Linear]. */
     public var filteringMode: SKTextureFilteringMode = SKTextureFilteringMode.Linear
 

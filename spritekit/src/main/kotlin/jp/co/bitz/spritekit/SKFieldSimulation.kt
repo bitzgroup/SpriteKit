@@ -2,9 +2,7 @@ package jp.co.bitz.spritekit
 
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.pow
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -306,12 +304,4 @@ private fun falloffScale(
     if (field.falloff == 0f || field.kind == SKFieldKind.Custom) return 1f
     val meters = maxOf(distance, field.minimumRadius, MINIMUM_FIELD_DISTANCE) / POINTS_PER_METER
     return 1f / meters.pow(field.falloff)
-}
-
-/** This vector turned counterclockwise by [angle] radians. */
-internal fun Vector2.rotated(angle: Float): Vector2 {
-    if (angle == 0f) return this
-    val c = cos(angle)
-    val s = sin(angle)
-    return Vector2(x * c - y * s, x * s + y * c)
 }

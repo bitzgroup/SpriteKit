@@ -69,7 +69,7 @@ Compose wrapper" section for the full rationale and API shape.
 - [x] No app/demo module anywhere in `settings.gradle.kts` — this repo is consumed as a git
       submodule by host apps, so only library module(s) exist (see `CLAUDE.md`'s "Working in this
       repo" section)
-- [ ] Add the `:spritekit-compose` module (Phase 1) — a thin Jetpack Compose wrapper around
+- [x] Add the `:spritekit-compose` module (Phase 1) — a thin Jetpack Compose wrapper around
       `:spritekit`'s `View`-based `SKView`; `:spritekit` itself stays dependency-free (see
       `docs/ARCHITECTURE.md`'s "Hosting: a View core, a Compose wrapper" section)
 
@@ -524,7 +524,8 @@ full parity; see `docs/ARCHITECTURE.md`.
 - [x] One built-in example shader, `SKShader.grayscale(intensity:)`, demonstrating the extension
       point: blends each pixel between its own color and its grayscale luminance (standard NTSC
       luma weights), with `intensity` exposed as a live-adjustable `SKUniform`
-- [ ] **Deferred** (see "Explicitly Out of Scope"): the shader-modifier snippet system,
+- [x] Deferred at the time, all implemented since: Apple's shader source with its built-in
+      symbols (see `docs/API_COMPATIBILITY.md`'s "Shaders" section),
       `SKAttribute` per-vertex custom attributes, `SKWarpGeometry`, lighting (`SKLightNode`),
       `SKShapeNode`/`SKEmitterNode`/`SKScene`-level shaders. 10 new tests, all pure Kotlin —
       `SKShader`'s `addUniform`/`uniformNamed`/`grayscale` factory, `SKUniform`'s typed
@@ -598,8 +599,10 @@ full parity; see `docs/ARCHITECTURE.md`.
 - `SKEffectNode.filter` — Core Image, no Android equivalent
 - `SKVideoNode` — video-texture playback; no immediate `SurfaceTexture`/`MediaPlayer` bridge
 - `SKLightNode` / normal-map lighting and shadows — shader-dependent, deferred with the rest of
-  the advanced shader system
-- `SKWarpGeometry` — mesh warp rendering
+  the advanced shader system at the time; implemented since, recorded on iOS/tvOS simulators (see
+  `docs/API_COMPATIBILITY.md`'s "Lighting")
+- `SKWarpGeometry` — mesh warp rendering; implemented since, recorded on iOS/tvOS simulators (see
+  `docs/API_COMPATIBILITY.md`'s "Warping")
 - `SKFieldNode`'s noise/turbulence/electric/magnetic/spring/vortex fields and texture-based
   (checkerboard) velocity fields — only the radial gravity/linear gravity/drag/velocity subset was
   implemented at the time (Phase 7d); every kind has been implemented since (see

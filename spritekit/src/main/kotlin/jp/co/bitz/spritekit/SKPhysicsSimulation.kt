@@ -174,13 +174,13 @@ internal fun moveBody(
     translation: Vector2,
     rotation: Float,
 ) {
-    val oldRotation = node.zRotation
+    val oldRotation = node.rotation
     if (!body.pinned) node.position += translation
-    if (body.allowsRotation) node.zRotation += rotation
+    if (body.allowsRotation) node.rotation += rotation
     val center = body.centerOfMass
-    if (!body.pinned && center != Vector2.Zero && node.zRotation != oldRotation) {
+    if (!body.pinned && center != Vector2.Zero && node.rotation != oldRotation) {
         val scaled = unscaled(Vector2(center.x * node.xScale, center.y * node.yScale), body.attachedScale)
-        node.position += scaled.rotated(oldRotation) - scaled.rotated(node.zRotation)
+        node.position += scaled.rotated(oldRotation) - scaled.rotated(node.rotation)
     }
 }
 

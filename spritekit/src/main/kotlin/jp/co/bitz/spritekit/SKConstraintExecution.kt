@@ -25,7 +25,7 @@ internal fun applyConstraint(
             space.updatePosition { Vector2(kind.x.clamp(it.x), kind.y.clamp(it.y)) }
         is SKConstraintKind.ZRotation -> {
             val offset = space.rotationOffset()
-            node.zRotation = kind.range.clamp(node.zRotation + offset) - offset
+            node.rotation = kind.range.clamp(node.rotation + offset) - offset
         }
         is SKConstraintKind.Distance -> applyDistanceConstraint(space, kind)
         is SKConstraintKind.Orient -> applyOrientConstraint(node, kind)
@@ -99,6 +99,6 @@ private fun applyOrientConstraint(
     val direction = targetPosition - node.position
     if (direction.x == 0f && direction.y == 0f) return
     val angleToTarget = atan2(direction.y, direction.x)
-    val currentOffset = node.zRotation - angleToTarget
-    node.zRotation = angleToTarget + kind.offset.clamp(currentOffset)
+    val currentOffset = node.rotation - angleToTarget
+    node.rotation = angleToTarget + kind.offset.clamp(currentOffset)
 }

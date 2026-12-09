@@ -59,11 +59,18 @@ This project is under active development. Implemented so far:
 - **Input:** `SKNode` touch dispatch, remote/game-controller `presses*` input, node focus
   (`focusBehavior`), point queries, and view ↔ scene coordinate conversion
 - **Transitions:** `SKTransition`, `SKView.presentScene(_:transition:)`
-- **Audio:** `SKAudioNode` (positional, with `SKScene.listener`), the `play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/
-  `playSoundFileNamed` `SKAction`s
+- **Audio:** `SKAudioNode` (positional, with `SKScene.listener`), `SKScene.audioEngine` (main
+  mixer volume, silenced while paused), the `play`/`pause`/`stop`/`changeVolume`/
+  `changePlaybackRate`/`stereoPan`/`changeReverb`/`playSoundFileNamed` `SKAction`s
 - **Shaders:** `SKShader`/`SKUniform`/`SKAttribute` on sprites, shapes, emitters and effect nodes
   (scenes included), with Apple's built-in shader symbols, plus the built-in `SKShader.grayscale`
   example
+- **Lighting:** `SKLightNode` lighting and shadows, sprites' normal textures, and
+  `SKTexture.generatingNormalMap`
+- **Warping:** `SKWarpGeometryGrid` on sprites and effect nodes, and the `warp`/`animate(warps)`
+  `SKAction`s
+- **3D transforms:** `SKTransformNode`, turning its children about x, y and z and drawing them
+  flattened onto the scene
 
 Every public API has KDoc, and known differences from Apple's SpriteKit are recorded in
 [`docs/API_COMPATIBILITY.md`](docs/API_COMPATIBILITY.md). API still missing is listed in
@@ -262,6 +269,8 @@ val music = SKAudioNode(fileNamed = "theme.mp3")
 scene.addChild(music) // autoplayLooped defaults to true
 
 ship.run(SKAction.playSoundFileNamed("laser.wav", waitForCompletion = false))
+
+scene.audioEngine.mainMixerNode.outputVolume = 0.5f // the whole scene's audio, at half volume
 ```
 
 ### Shaders
@@ -281,6 +290,45 @@ val pulse =
         """,
     )
 outline.strokeShader = pulse
+```
+
+### Lighting
+
+```kotlin
+val torch =
+    SKLightNode().apply {
+        position = Vector2(200f, 300f)
+        lightColor = Color.rgb(255, 230, 180)
+        ambientColor = Color.rgb(40, 40, 50)
+    }
+scene.addChild(torch)
+
+wall.lightingBitMask = 1 // lit by lights in category 1, torch's default
+wall.normalTexture = wall.texture?.generatingNormalMap()
+crate.shadowCastBitMask = 1 // casts a shadow from torch
+```
+
+### Warping
+
+```kotlin
+// Pull the flag's top-right corner in, then wave it back and forth.
+val rest = SKWarpGeometryGrid(2, 1)
+val waved =
+    rest.replacingByDestinationPositions(
+        List(rest.vertexCount) { rest.destPosition(it) }.mapIndexed { i, p -> if (i == 5) Vector2(0.9f, 0.85f) else p },
+    )
+flag.warpGeometry = rest
+flag.run(SKAction.repeatForever(SKAction.animate(listOf(waved, rest), listOf(0.5.seconds, 1.seconds))))
+```
+
+### 3D transforms
+
+```kotlin
+// Turn a card a third of the way around its vertical axis; it's drawn narrowed, as seen edge-on.
+val card = SKTransformNode()
+card.addChild(SKSpriteNode(SKTexture(imageNamed = "card.png")))
+card.yRotation = (PI / 3).toFloat()
+scene.addChild(card)
 ```
 
 ## Usage as a git submodule

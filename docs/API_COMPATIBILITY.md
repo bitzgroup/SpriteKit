@@ -1119,10 +1119,27 @@ categories recur throughout and are called out once here rather than per item:
   (Apple's `SKAudioNode(url:)` case) is used as-is. Uncompressed assets (aapt's default for audio
   formats) play straight from the APK; a compressed one is copied into `cacheDir` once first.
   `SKAudioNode` has no public `path` property, matching Apple.
-- **`MediaPlayer`-backed only, no `SoundPool`** — including for `SKAction.playSoundFileNamed`
-  (typically a `SoundPool` use case on Apple/elsewhere, for short fire-and-forget sound effects).
-  One `MediaPlayer` per `SKAudioNode` matches Apple's own persistent 1:1 node-to-player model more
-  directly than `SoundPool`'s shared-pool model would.
+- **One `MediaPlayer` per `SKAudioNode`, one shared `SoundPool` for
+  `SKAction.playSoundFileNamed`.** A persistent player per node matches Apple's own 1:1
+  node-to-player model; the short fire-and-forget clips go through a `SoundPool`, which decodes
+  each clip once (as soon as the action is made) and then starts it with little delay, any number
+  at once. A clip `SoundPool` can't load (a URL, or one too long for it) plays through its own
+  `MediaPlayer` instead.
+- **`SKScene.audioEngine` is Apple's, recorded on iOS/tvOS simulators**, without `AVAudioEngine`
+  behind it: each scene has its own `SKAudioEngine`, with an `isRunning`, `start()`/`pause()`, and
+  a `mainMixerNode` whose `outputVolume` (clamped to `0…1`) scales every `SKAudioNode` in the
+  scene linearly. The `SKView` runs a scene's engine only while it presents the scene and neither
+  the view nor the scene is paused — so pausing either, presenting another scene, or the app going
+  to the background silences the scene's audio nodes, and they resume as they were when it runs
+  again (also undoing the app's own `pause()`). An `SKAudioNode` taken out of the scene stops, and
+  plays again (`autoplayLooped`) when added back; one added while the engine is paused misses its
+  autoplay, as on Apple. Only `mainMixerNode.outputVolume` is mirrored, not the rest of
+  `AVAudioEngine`'s graph. `playSoundFileNamed` clips don't go through the engine, as on Apple.
+- **`SKAudioNode.stereoPan`/`reverbBlend` and the `stereoPanTo`/`stereoPanBy`/`changeReverbTo`/
+  `changeReverbBy` actions move their values, clamped to `-1…1` and `0…1`, but change nothing
+  heard** — as on Apple (recorded on iOS/tvOS simulators), whose audio nodes play through a 3D
+  environment mixer that ignores `pan` and has its reverb off. They're extension functions on
+  `SKAction.Companion`, called the same way as the other actions.
 - **Positional audio** (`SKAudioNode.isPositional`, `SKScene.listener`) is Apple's, recorded on
   iOS/tvOS simulators: an `SKAudioNode`'s sound fades with its distance from the listener's
   position in the scene — or from the listener's own position if it isn't in the scene, or from
@@ -1131,10 +1148,11 @@ categories recur throughout and are called out once here rather than per item:
   `anchorPoint` and the listener's rotation change nothing, and there's no panning between the
   left and right channels. Deviation: on Apple's simulators `isPositional = false` changes
   nothing; here such a node plays unfaded, as Apple documents. The fade is updated once a frame.
-- **`SKAction.playSoundFileNamed`'s reported `duration` is always `0`** — the real clip length
-  isn't known until `MediaPlayer` actually starts playing it, so unlike every other `SKAction`,
-  its progress isn't duration-driven; `waitForCompletion` instead polls the underlying player's
-  `isPlaying` state each frame.
+- **`SKAction.playSoundFileNamed`'s `duration` is Apple's** (recorded on iOS/tvOS simulators):
+  with `waitForCompletion = true` it's the clip's length, read from the file's metadata as soon as
+  the action is made, and the action finishes after it like any other duration-driven action (so
+  it waits longer while its node or view is paused); otherwise, or for a clip that can't be read,
+  it's `0`.
 - **Playback failures are silently absorbed**, not surfaced as errors — every `MediaPlayer` call
   (`setDataSource`, `prepare`, `start`, ...) is wrapped in a catch-and-ignore, so a bad path or a
   player in the wrong state can't crash the render thread; there's no delegate/callback equivalent
@@ -1182,17 +1200,121 @@ categories recur throughout and are called out once here rather than per item:
   compile-error log (matching this library's audio-playback-failure convention, see "Audio"
   above), and it isn't retried every frame until the shader's source, or its uniforms' or
   attributes' names or types, change.
-- `SKWarpGeometry` mesh warp rendering isn't implemented.
+
+## Lighting (`SKLightNode`, normal maps)
+
+- **Sprites are lit and shadowed as on Apple** (recorded on iOS/tvOS simulators by the sample
+  app's `SKLightNodeParityTests`, whose model the renderer's lit shader follows to within a step
+  or two of 255). Apple documents none of it:
+  - each light sits a quarter of the scene's smaller side above the scene, and lighting is worked
+    out in the scene's coordinates, whatever the sprite's or a parent's scale;
+  - a light adds diffuse light, the sprite's color × `lightColor` (times its alpha) ×
+    `max(0, N·L)`; ambient light, the sprite's color × `ambientColor`, everywhere; and a white
+    highlight, `0.255 × max(0, R·V)^16`, whatever the light's and the sprite's colors;
+  - `falloff` fades the diffuse light and the highlight by `min(1, (2h / (falloff × r))²)`, `h`
+    being the light's height and `r` its distance; `0` doesn't fade them;
+  - a sprite without a `normalTexture` is lit as by a flat one of `(127, 127, 255)`, not exactly
+    straight out of the screen;
+  - a sprite no enabled light reaches through its `lightingBitMask` draws unlit, not dark;
+  - lighting shows when a scene is drawn, by `SKView` or by `SKView.texture` of the scene, but
+    `SKView.texture` of any other node draws its sprites unlit;
+  - a caster's shadow is hard-edged, follows its texture's alpha wherever that isn't `0`, and is
+    as dark at any node alpha above `0`; a hidden caster, or one at an alpha of `0`, casts none;
+  - a pixel in a light's shadow has all the light on it, every light's, mixed towards that light's
+    `shadowColor` by its alpha;
+  - a shadow falls when the caster's `shadowCastBitMask` shares a bit with the light's
+    `categoryBitMask`. The receiving sprite's `shadowedBitMask` changes nothing, even at `0`.
+- **At most eight enabled lights light a scene**: the first eight in its tree order. Apple lights
+  each sprite by up to eight.
+- **A sprite drawn with an `SKShader` isn't lit**, and neither are labels, shapes, particles or
+  tile maps; Apple lights sprites only, too.
+- **Shadows are found by stepping from each pixel towards the light** across a map of the
+  casters, as large as the frame, up to 256 steps; a caster outside the frame casts no shadow
+  into it, and a caster thinner than a step can be missed.
+- **`SKTexture.generatingNormalMap(withSmoothness, contrast)`** treats the texture's Rec. 601
+  luma as height, as Apple's does (recorded on iOS/tvOS simulators): without smoothing, each
+  texel faces down the luma's central difference times the contrast, stored as
+  `floor((n + 1) / 2 × 255)`. `generatingNormalMap()` acts like a contrast of `12` without
+  smoothing. Above a smoothness of `0`, this port blurs the luma first so that a slope spreads
+  over up to four texels either side, as far as Apple's does; Apple's rule wasn't recorded, so
+  the texels differ.
+- **`SKAction.animate(withNormalTextures:timePerFrame:resize:restore:)` is
+  `SKAction.animateWithNormalTextures`**: Kotlin can't tell it from `animate` by its argument
+  labels. `setNormalTexture(_:resize:)` keeps its name.
+
+## Warping (`SKWarpGeometryGrid`, `SKWarpable`)
+
+- **Sprites and effect nodes are warped as on Apple** (recorded on iOS/tvOS simulators by the
+  sample app's `SKWarpGeometryParityTests`, whose pixel model the renderer's mesh follows). Apple
+  documents little of it:
+  - positions are in the unit square of the node's frame (an effect node's: its children's
+    accumulated frame), `(0, 0)` its bottom-left corner, whatever its anchor point; vertices run
+    row by row from the bottom-left;
+  - each cell is cut into `2^k` × `2^k` smaller cells, interpolated bilinearly from its own
+    corners only, each drawn as two triangles split from its bottom-left corner to its top-right;
+  - `k` is the fewest halvings, at most `subdivisionLevels` (`2` by default), that bring the
+    cell's bend under 1.5 scene points: the length of its destination corners' twist,
+    `bottomLeft − bottomRight − topLeft + topRight`, after the node's scale, quartered by each
+    halving. A cell whose destination is a parallelogram isn't cut at all, so its source positions
+    are spread across its two triangles, not bilinearly;
+  - a warped sprite's `frame`, and so hit-testing, is the box around its destination positions; an
+    effect node's frames leave its warp out; an effect node warps only with `shouldEnableEffects`;
+  - a copy of a warped node has neither the warp nor its `subdivisionLevels`.
+- **`SKWarpGeometryGrid`'s positions are `Vector2`s**, Apple's `vector_float2`; its
+  `init(columns:rows:sourcePositions:destinationPositions:)` takes lists, either of which can be
+  left out for the evenly spaced default. A list of the wrong length throws
+  `IllegalArgumentException`. `SKWarpGeometry` has no other kind, as on Apple.
+- **A warped sprite ignores its `centerRect`.** Apple's handling of the two together wasn't
+  recorded.
+- **The warp actions move the grid as on Apple** (recorded on iOS/tvOS simulators): `warp(to:)` in
+  a straight line from the node's grid as it starts, jumping to the target from no grid or a
+  differently shaped one; `animate(withWarps:times:restore:)` from the node's grid (or else holding
+  the first warp) through each warp by its time, lasting until the last time; both reverse to
+  themselves. They're `SKAction.warp(warp, duration)` and `SKAction.animate(warps, times,
+  restore)`, non-null: the only failures Apple reports for them, empty or mismatched lists and
+  differently shaped warps, it raises, and `animate` throws `IllegalArgumentException` for them.
+- **A warp action calls its completion however it's run.** Apple's doesn't call the completion of
+  `run(_:completion:)` when it's run on its own (only inside a group or a sequence), though it
+  finishes.
+
+## 3D transforms (`SKTransformNode`)
+
+- **A transform node turns its children in 3D as on Apple** (recorded on iOS/tvOS simulators by the
+  sample app's `SKTransformNodeParityTests`, whose model the conversions and the renderer follow).
+  Apple documents little of it:
+  - the rotation is `Rz(z) · Ry(y) · Rx(x)` from `xRotation`, `yRotation` and `zRotation` (or
+    `setEulerAngles`); `setQuaternion`/`setRotationMatrix` set it without changing the three
+    angles, and `eulerAngles()` is read back from it, the y angle within a quarter turn;
+  - children are projected orthographically, through the transpose of the rotation, then the
+    node's scale, rotation and position apply: `zRotation` alone turns children clockwise, a face
+    turned away is drawn mirrored, and `zPosition` only orders drawing;
+  - nested transform nodes compose in 3D: points in the subtree keep their depth, through any
+    nodes in between, until the scene. The matrix differs from the transpose of the rotation in
+    row 0, column 2, which Apple computes from the rotation's quaternion `(w, x, y, z)` as
+    `2w(x − y)` instead of `2(xz − wy)`; it's reproduced, so nested rotations, and points converted
+    into the subtree, come out as Apple's do;
+  - `zRotation` is the 3D rotation's z angle. The rotate actions, constraints, physics and inverse
+    kinematics turn a second, ordinary 2D rotation, applied after the projection, without
+    changing `zRotation`; a copy keeps `zRotation` alone;
+  - `frame` stays unprojected (a zero-size rect at its position) and `calculateAccumulatedFrame()`
+    bounds the projected children;
+  - converting a point into the subtree applies the inverse of its 3D chain to `(x, y, 0)`, which
+    undoes a z rotation exactly but isn't the inverse of converting out otherwise. A point going
+    from one transform node's subtree into another's keeps its `z` in between, and
+    `moveToParent` carries a position the same way. `nodes(at:)` and
+    `atPoint(_:)` look into the subtree only where the transform node's accumulated frame contains
+    the point, then test each node there with the point converted in.
+- **Apple's SIMD types are small Kotlin types:** `Vector3` for `vector_float3`, `Quaternion`
+  (`real`, `imag`) for `simd_quatf`, with `Quaternion.fromAngle(angle, axis)` for
+  `simd_quatf(angle:axis:)`, and `Matrix3x3` (three columns, `matrix[column, row]`) for
+  `simd_float3x3`, with `Matrix3x3.of(quaternion)` for `simd_float3x3(_:)`.
 
 ## Not implemented
 
 - **`SKEffectNode.filter`** — Core Image, no Android equivalent.
 - **`SKVideoNode`** — no video-texture bridge in this library.
-- **`SKLightNode`** / normal-map lighting and shadows — the renderer has no lighting pass, so
-  `SKTexture.generatingNormalMap` and the normal-texture actions are absent too.
 - **`SKReferenceNode`** file-based scene loading — no equivalent to Apple's `.sks` scene archive
   serialization format.
-- **`SKTransformNode`** — 3D rotation of a 2D subtree (`xRotation`/`yRotation`, quaternions).
 - **`SK3DNode`** — SceneKit content inside a scene; there is no SceneKit on Android.
 - **`SKRenderer`** — rendering a scene into a caller-supplied Metal command buffer; this library
   draws only through `SKView`.

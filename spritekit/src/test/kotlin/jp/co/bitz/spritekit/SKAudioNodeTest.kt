@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 class SKAudioNodeTest {
@@ -52,6 +53,9 @@ class SKAudioNodeTest {
     }
 
     private lateinit var handles: MutableList<FakeHandle>
+
+    /** A scene whose audio engine runs, as a presented, unpaused scene's does. */
+    private fun runningScene(size: Vector2): SKScene = SKScene(size = size).also { it.audioEngine.start() }
 
     @BeforeTest
     fun installFakeFactory() {
@@ -191,7 +195,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `stepAudioNodes auto-plays a node with autoplayLooped exactly once`() {
-        val scene = SKScene(size = Vector2(100f, 100f))
+        val scene = runningScene(Vector2(100f, 100f))
         val node = SKAudioNode("song.mp3")
         scene.addChild(node)
 
@@ -203,7 +207,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `stepAudioNodes doesn't replay a node after it's been manually stopped`() {
-        val scene = SKScene(size = Vector2(100f, 100f))
+        val scene = runningScene(Vector2(100f, 100f))
         val node = SKAudioNode("song.mp3")
         scene.addChild(node)
         stepAudioNodes(scene)
@@ -216,7 +220,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `stepAudioNodes doesn't play a node with autoplayLooped set to false`() {
-        val scene = SKScene(size = Vector2(100f, 100f))
+        val scene = runningScene(Vector2(100f, 100f))
         val node = SKAudioNode("song.mp3").apply { autoplayLooped = false }
         scene.addChild(node)
 
@@ -227,7 +231,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `stepAudioNodes skips a node under an isPaused ancestor`() {
-        val scene = SKScene(size = Vector2(100f, 100f))
+        val scene = runningScene(Vector2(100f, 100f))
         val layer = SKNode().apply { isPaused = true }
         scene.addChild(layer)
         layer.addChild(SKAudioNode("song.mp3"))
@@ -278,41 +282,182 @@ class SKAudioNodeTest {
         assertEquals(1.5f, node.playbackRate)
     }
 
-    @Test
-    fun `playSoundFileNamed with waitForCompletion false finishes immediately`() {
-        val node = SKNode()
-        val state = SKActionState(SKAction.playSoundFileNamed("boom.mp3", waitForCompletion = false))
+    /** Records [SKAction.playSoundFileNamed]'s clips instead of playing them. */
+    private class FakeSoundEffects : SKSoundEffectPlayer {
+        val preloaded = mutableListOf<String>()
+        val played = mutableListOf<String>()
 
-        val leftover = stepAction(state, node, 1.seconds)
+        override fun preload(clip: String) {
+            preloaded += clip
+        }
 
-        assertEquals(1.seconds, leftover)
-        assertEquals(1, handles.single().playCount)
-        assertTrue(handles.single().releaseOnCompletion)
+        override fun play(clip: String) {
+            played += clip
+        }
+    }
+
+    private fun withSoundEffects(block: (FakeSoundEffects) -> Unit) {
+        val effects = FakeSoundEffects()
+        val previous = soundEffectPlayer
+        val previousDuration = audioClipDuration
+        soundEffectPlayer = effects
+        audioClipDuration = { clip -> if (clip == "boom.mp3") 0.5.seconds else null }
+        try {
+            block(effects)
+        } finally {
+            soundEffectPlayer = previous
+            audioClipDuration = previousDuration
+        }
     }
 
     @Test
-    fun `playSoundFileNamed with waitForCompletion true keeps running until playback stops`() {
-        val node = SKNode()
-        val state = SKActionState(SKAction.playSoundFileNamed("boom.mp3", waitForCompletion = true))
+    fun `playSoundFileNamed lasts the clip when it waits, and nothing otherwise or without a clip`() =
+        withSoundEffects { effects ->
+            assertEquals(0.5.seconds, SKAction.playSoundFileNamed("boom.mp3", waitForCompletion = true).duration)
+            assertEquals(Duration.ZERO, SKAction.playSoundFileNamed("boom.mp3", waitForCompletion = false).duration)
+            assertEquals(Duration.ZERO, SKAction.playSoundFileNamed("missing.mp3", waitForCompletion = true).duration)
+            assertEquals(listOf("boom.mp3", "boom.mp3", "missing.mp3"), effects.preloaded)
+        }
 
-        val stillRunning = stepAction(state, node, 1.seconds)
-        assertEquals(null, stillRunning)
+    @Test
+    fun `playSoundFileNamed plays its clip once and finishes after its duration`() =
+        withSoundEffects { effects ->
+            val node = SKNode()
+            val state = SKActionState(SKAction.playSoundFileNamed("boom.mp3", waitForCompletion = true))
 
-        handles.single().isPlaying = false
-        val finished = stepAction(state, node, 1.seconds)
+            assertEquals(null, stepAction(state, node, 0.3.seconds))
+            assertEquals(0.1.seconds, stepAction(state, node, 0.3.seconds))
+            assertEquals(listOf("boom.mp3"), effects.played)
 
-        assertEquals(1.seconds, finished)
+            val instant = SKActionState(SKAction.playSoundFileNamed("boom.mp3", waitForCompletion = false))
+            assertEquals(1.seconds, stepAction(instant, node, 1.seconds))
+            assertEquals(listOf("boom.mp3", "boom.mp3"), effects.played)
+        }
+
+    // The scene's audio engine, as recorded on iOS/tvOS simulators (tic-tac-toe's
+    // SKAudioEngineParityTests).
+
+    @Test
+    fun `a scene's engine starts stopped and scales its audio by the main mixer's volume`() {
+        val scene = SKScene(size = Vector2(100f, 100f))
+        assertFalse(scene.audioEngine.isRunning)
+        assertEquals(1f, scene.audioEngine.mainMixerNode.outputVolume)
+        scene.audioEngine.start()
+        val audio = SKAudioNode("tone.caf").also { it.isPositional = false }
+        scene.addChild(audio)
+        stepAudioNodes(scene)
+
+        scene.audioEngine.mainMixerNode.outputVolume = 0.25f
+        stepAudioNodes(scene)
+        assertEquals(0.25f, handles.single().recordedVolume)
+        audio.volume = 0.5f
+        assertEquals(0.125f, handles.single().recordedVolume)
+        scene.audioEngine.mainMixerNode.outputVolume = 2f
+        assertEquals(1f, scene.audioEngine.mainMixerNode.outputVolume)
     }
 
     @Test
-    fun `playSoundFileNamed starts only one handle even across multiple steps`() {
-        val node = SKNode()
-        val state = SKActionState(SKAction.playSoundFileNamed("boom.mp3", waitForCompletion = true))
+    fun `pausing the engine silences its audio nodes and starting it resumes the ones that played`() {
+        val scene = runningScene(Vector2(100f, 100f))
+        val playing = SKAudioNode("a.caf")
+        val stopped = SKAudioNode("b.caf").also { it.autoplayLooped = false }
+        scene.addChild(playing)
+        scene.addChild(stopped)
+        stepAudioNodes(scene)
+        stopped.play()
+        stopped.stop()
 
-        stepAction(state, node, 1.seconds)
-        stepAction(state, node, 1.seconds)
+        scene.audioEngine.pause()
+        assertFalse(scene.audioEngine.isRunning)
+        assertFalse(playing.isPlaying)
+        scene.audioEngine.start()
+        assertTrue(playing.isPlaying)
+        assertFalse(stopped.isPlaying)
+    }
 
-        assertEquals(1, handles.size)
+    @Test
+    fun `a node added while the engine is paused misses its autoplay`() {
+        val scene = runningScene(Vector2(100f, 100f))
+        scene.audioEngine.pause()
+        val audio = SKAudioNode("tone.caf")
+        scene.addChild(audio)
+        stepAudioNodes(scene)
+        scene.audioEngine.start()
+        stepAudioNodes(scene)
+
+        assertFalse(audio.isPlaying)
+    }
+
+    @Test
+    fun `a node that leaves the scene stops, and plays again when it comes back`() {
+        val scene = runningScene(Vector2(100f, 100f))
+        val audio = SKAudioNode("tone.caf")
+        scene.addChild(audio)
+        stepAudioNodes(scene)
+        assertTrue(audio.isPlaying)
+
+        audio.removeFromParent()
+        stepAudioNodes(scene)
+        assertFalse(audio.isPlaying)
+        assertEquals(1, handles.single().stopCount)
+
+        scene.addChild(audio)
+        stepAudioNodes(scene)
+        assertTrue(audio.isPlaying)
+    }
+
+    @Test
+    fun `a node moved straight to another scene plays there, and the old scene leaves it alone`() {
+        val first = runningScene(Vector2(100f, 100f))
+        val second = runningScene(Vector2(100f, 100f))
+        val audio = SKAudioNode("tone.caf")
+        first.addChild(audio)
+        stepAudioNodes(first)
+
+        audio.removeFromParent()
+        second.addChild(audio)
+        stepAudioNodes(second)
+        assertTrue(audio.isPlaying)
+        assertEquals(1, handles.single().stopCount)
+
+        stepAudioNodes(first)
+        first.audioEngine.pause()
+        first.audioEngine.start()
+        assertTrue(audio.isPlaying)
+        assertEquals(1, handles.single().stopCount)
+        second.audioEngine.pause()
+        assertFalse(audio.isPlaying)
+    }
+
+    @Test
+    fun `stereoPan and changeReverb move their values, clamped, and by actions add to them`() {
+        val audio = SKAudioNode("tone.caf")
+        assertEquals(0f, audio.stereoPan)
+        assertEquals(0f, audio.reverbBlend)
+
+        val pan = SKActionState(SKAction.stereoPanTo(-1f, 0.5.seconds))
+        val reverb = SKActionState(SKAction.changeReverbTo(0.8f, 0.5.seconds))
+        stepAction(pan, audio, 0.25.seconds)
+        stepAction(reverb, audio, 0.25.seconds)
+        assertEquals(-0.5f, audio.stereoPan, 1e-6f)
+        assertEquals(0.4f, audio.reverbBlend, 1e-6f)
+        stepAction(pan, audio, 0.25.seconds)
+        stepAction(reverb, audio, 0.25.seconds)
+        assertEquals(-1f, audio.stereoPan)
+        assertEquals(0.8f, audio.reverbBlend, 1e-6f)
+
+        stepAction(SKActionState(SKAction.stereoPanBy(0.5f, Duration.ZERO)), audio, Duration.ZERO)
+        stepAction(SKActionState(SKAction.changeReverbBy(0.5f, Duration.ZERO)), audio, Duration.ZERO)
+        assertEquals(-0.5f, audio.stereoPan, 1e-6f)
+        assertEquals(1f, audio.reverbBlend)
+        stepAction(SKActionState(SKAction.stereoPanBy(2f, Duration.ZERO)), audio, Duration.ZERO)
+        stepAction(SKActionState(SKAction.changeReverbTo(-1f, Duration.ZERO)), audio, Duration.ZERO)
+        assertEquals(1f, audio.stereoPan)
+        assertEquals(0f, audio.reverbBlend)
+        assertEquals(
+            -0.5f,
+            SKAction.stereoPanBy(0.5f, 1.seconds).reversed().let { (it.kind as SKActionKind.AudioValue).value },
+        )
     }
 
     // Positional audio, as recorded on iOS/tvOS simulators (tic-tac-toe's
@@ -341,7 +486,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `without a listener a sound fades with its distance from the scene's origin`() {
-        val scene = SKScene(size = Vector2(400f, 400f))
+        val scene = runningScene(Vector2(400f, 400f))
         scene.anchorPoint = Vector2(0.5f, 0.5f)
         val audio = playingIn(scene, Vector2(300f, 0f))
         assertEquals(0.2f, handles.single().recordedVolume, 1e-6f)
@@ -353,7 +498,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `with a listener a sound fades with its distance from the listener in the scene`() {
-        val scene = SKScene(size = Vector2(400f, 400f))
+        val scene = runningScene(Vector2(400f, 400f))
         val holder =
             SKNode().also {
                 it.position = Vector2(100f, 0f)
@@ -371,7 +516,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `a listener outside the scene is taken at its own position`() {
-        val scene = SKScene(size = Vector2(400f, 400f))
+        val scene = runningScene(Vector2(400f, 400f))
         scene.listener = SKNode().also { it.position = Vector2(200f, 0f) }
 
         playingIn(scene, Vector2.Zero)
@@ -380,7 +525,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `the node's position in the scene counts, and volume multiplies the fade`() {
-        val scene = SKScene(size = Vector2(400f, 400f))
+        val scene = runningScene(Vector2(400f, 400f))
         val parent =
             SKNode().also {
                 it.position = Vector2(50f, 0f)
@@ -396,7 +541,7 @@ class SKAudioNodeTest {
 
     @Test
     fun `a node that isn't positional plays at its volume`() {
-        val scene = SKScene(size = Vector2(400f, 400f))
+        val scene = runningScene(Vector2(400f, 400f))
         val audio =
             SKAudioNode("tone.caf").also {
                 it.isPositional = false

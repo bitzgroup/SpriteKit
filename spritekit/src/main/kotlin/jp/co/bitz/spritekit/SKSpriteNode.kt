@@ -16,7 +16,8 @@ public open class SKSpriteNode(
     public var texture: SKTexture? = null,
     size: Vector2 = texture?.size() ?: Vector2.Zero,
     public var color: Int = Color.WHITE,
-) : SKNode() {
+) : SKNode(),
+    SKWarpable {
     /**
      * A sprite showing the image [imageNamed] from the host app's `assets/` folder, sized to it —
      * Apple's `SKSpriteNode(imageNamed:)`. See [SKTexture]'s `imageNamed` constructor for how the
@@ -38,7 +39,26 @@ public open class SKSpriteNode(
         target.shader = shader
         target.attributeValues = attributeValues.toMutableMap()
         target.anchorPoint = anchorPoint
+        target.normalTexture = normalTexture
+        target.lightingBitMask = lightingBitMask
+        target.shadowCastBitMask = shadowCastBitMask
+        target.shadowedBitMask = shadowedBitMask
+        // As on Apple (recorded on iOS/tvOS simulators), a copy has neither the warp nor its
+        // subdivisionLevels.
     }
+
+    /**
+     * How this sprite's image is distorted — see [SKWarpGeometryGrid]. As on Apple (recorded on
+     * iOS/tvOS simulators), the sprite's [frame] becomes the box around its destination positions,
+     * and hit-testing follows it; a copy isn't warped. Its [centerRect] doesn't apply while it's
+     * warped.
+     *
+     * @since 0.6.0
+     */
+    override var warpGeometry: SKWarpGeometry? = null
+
+    /** @since 0.6.0 */
+    override var subdivisionLevels: Int = DEFAULT_SUBDIVISION_LEVELS
 
     /** The sprite's size before [xScale]/[yScale] apply — what it draws in its own local space. */
     internal var unscaledSize: Vector2 = size
@@ -91,7 +111,7 @@ public open class SKSpriteNode(
 
     /** This sprite's [centerRect] cells for [texture], in local space; see [nineSlices]. */
     internal fun nineSlices(texture: SKTexture): List<SKSpriteSlice> =
-        nineSlices(localBounds, centerRect, texture.size(), Vector2(xScale, yScale), texture.textureRect)
+        nineSlices(quadBounds, centerRect, texture.size(), Vector2(xScale, yScale), texture.textureRect)
 
     /**
      * How much [color] tints [texture]'s own colors, from `0` (texture shows through unmodified,
@@ -128,13 +148,67 @@ public open class SKSpriteNode(
     public fun value(forAttributeNamed: String): SKAttributeValue? = attributeValues[forAttributeNamed]
 
     /**
+     * The texture giving this sprite's surface normals when lit by an [SKLightNode] — Apple's
+     * `normalTexture`. Each texel's color `c` is read as the normal `2c − 1`, normalized: red
+     * towards the sprite's right, green towards its top, blue out of the screen. It covers the
+     * sprite as [texture] does. Without one (the default, `null`), the sprite is lit as by a flat
+     * normal texture of `(127, 127, 255)`, as on Apple (recorded on iOS/tvOS simulators). See
+     * [SKTexture.generatingNormalMap] for making one from a texture.
+     *
+     * @since 0.6.0
+     */
+    public var normalTexture: SKTexture? = null
+
+    /**
+     * Which [SKLightNode.categoryBitMask] categories light this sprite. Defaults to `0`: no light
+     * does, and the sprite draws unlit.
+     *
+     * @since 0.6.0
+     */
+    public var lightingBitMask: Int = 0
+
+    /**
+     * Which [SKLightNode.categoryBitMask] categories' lights this sprite casts shadows from.
+     * Wherever its texture isn't fully transparent, it hides what's behind it from the light,
+     * whatever its alpha, as on Apple (recorded on iOS/tvOS simulators); hidden, or at an alpha of
+     * `0`, it casts nothing. Defaults to `0`.
+     *
+     * @since 0.6.0
+     */
+    public var shadowCastBitMask: Int = 0
+
+    /**
+     * Apple's `shadowedBitMask`: which lights' shadows fall on this sprite. As on Apple (recorded
+     * on iOS/tvOS simulators), it changes nothing: shadows fall on every lit sprite, even with it
+     * `0`, as the casters' [shadowCastBitMask] says. Defaults to `0`.
+     *
+     * @since 0.6.0
+     */
+    public var shadowedBitMask: Int = 0
+
+    /**
      * The point within [size] (normalized `0..1` on each axis) that [SKNode.position] refers to.
      * `(0.5, 0.5)` (the default) centers the sprite on its position; `(0, 0)` anchors its
      * bottom-left corner there instead.
      */
     public var anchorPoint: Vector2 = Vector2(0.5f, 0.5f)
 
+    /** The box around this sprite's image: its [quadBounds], or where its warp moves them. */
     override val localBounds: Rect
+        get() {
+            val quad = quadBounds
+            val grid = warpGeometry as? SKWarpGeometryGrid ?: return quad
+            val warped = grid.destinationBounds()
+            return Rect(
+                quad.left + quad.width * warped.left,
+                quad.top + quad.height * warped.top,
+                quad.left + quad.width * warped.right,
+                quad.top + quad.height * warped.bottom,
+            )
+        }
+
+    /** The rectangle this sprite's image covers unwarped, in its own local space. */
+    private val quadBounds: Rect
         get() =
             Rect(
                 // `0f - (...)` rather than unary `-`, so an anchorPoint of exactly 0 yields +0f,
@@ -152,7 +226,7 @@ public open class SKSpriteNode(
      * [localBounds].
      */
     internal fun localQuadCorners(): List<Vector2> {
-        val bounds = localBounds
+        val bounds = quadBounds
         return listOf(
             Vector2(bounds.left, bounds.top),
             Vector2(bounds.right, bounds.top),

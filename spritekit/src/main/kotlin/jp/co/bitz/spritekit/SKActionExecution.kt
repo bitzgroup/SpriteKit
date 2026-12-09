@@ -140,8 +140,8 @@ private fun stepRepeat(
     return if (finished) remaining else null
 }
 
-// Early returns cover PlaySoundFileNamed's and Falloff's special (non-duration-based) paths and the
-// zero-duration instant-effect case, ahead of the normal progress-based path below.
+// Early returns cover Falloff's special (never-finishing) path and the zero-duration
+// instant-effect case, ahead of the normal progress-based path below.
 @Suppress("ReturnCount")
 private fun stepLeaf(
     state: SKActionState,
@@ -150,7 +150,6 @@ private fun stepLeaf(
 ): Duration? {
     val action = state.action
     val kind = action.kind
-    if (kind is SKActionKind.PlaySoundFileNamed) return stepPlaySound(state, kind, availableTime)
     if (kind is SKActionKind.Falloff) return null // never finishes, as on Apple
     val duration =
         if (kind is SKActionKind.WaitRange) {
@@ -172,24 +171,6 @@ private fun stepLeaf(
     applyLeafEffect(state, action.kind, node, curve(progress), clampedElapsed)
     state.elapsed = clampedElapsed
     return if (finished) requestedElapsed - duration else null
-}
-
-/**
- * [SKActionKind.PlaySoundFileNamed] has no fixed [SKAction.duration] to drive progress from (its
- * real clip length isn't known ahead of time), so it bypasses [stepLeaf]'s normal duration-based
- * path entirely: starts the clip once (cached via [SKActionState.captureOnce]), finishes
- * immediately if [SKActionKind.PlaySoundFileNamed.waitForCompletion] is `false`, or keeps
- * returning `null` (still running) each frame until the clip actually stops playing.
- */
-private fun stepPlaySound(
-    state: SKActionState,
-    kind: SKActionKind.PlaySoundFileNamed,
-    availableTime: Duration,
-): Duration? {
-    val handle =
-        state.captureOnce { audioPlaybackFactory.create(kind.path, releaseOnCompletion = true).also { it.play() } }
-    if (!kind.waitForCompletion) return availableTime
-    return if (handle.isPlaying) null else availableTime
 }
 
 @Suppress("CyclomaticComplexMethod") // one branch per SKActionKind case; splitting further would obscure, not clarify
@@ -221,14 +202,15 @@ private fun applyLeafEffect(
         is SKActionKind.Wait, is SKActionKind.WaitRange -> Unit
         is SKActionKind.Custom -> kind.block(node, elapsed)
         is SKActionKind.Animate -> applyAnimate(state, kind, node, elapsed)
+        is SKActionKind.Warp -> applyWarp(state, kind, node, progress)
+        is SKActionKind.AnimateWarps -> applyAnimateWarps(state, kind, node, progress)
         is SKActionKind.Play -> (node as? SKAudioNode)?.play()
         is SKActionKind.Pause -> (node as? SKAudioNode)?.pause()
         is SKActionKind.Stop -> (node as? SKAudioNode)?.stop()
         is SKActionKind.ChangeVolumeTo -> applyChangeVolume(state, kind, node, progress)
         is SKActionKind.ChangePlaybackRateTo -> applyChangePlaybackRate(state, kind, node, progress)
-        // Handled specially by stepPlaySound (no fixed duration to drive progress from);
-        // never reaches here.
-        is SKActionKind.PlaySoundFileNamed -> Unit
+        is SKActionKind.PlaySoundFileNamed -> state.captureOnce { soundEffectPlayer.play(kind.path) }
+        is SKActionKind.AudioValue -> applyAudioValue(state, kind, node, progress)
         // Composite kinds are handled by stepAction's own dispatch, and transform kinds by
         // applyTransformEffect; neither reaches this `when`.
         else -> Unit
@@ -280,15 +262,15 @@ private fun applyTransformEffect(
             node.yScale = from.y + (from.y * kind.dy - from.y) * progress
         }
         is SKActionKind.RotateTo -> {
-            val from = state.captureOnce { node.zRotation }
+            val from = state.captureOnce { node.rotation }
             val delta = if (kind.shortestUnitArc) shortestAngleDelta(from, kind.angle) else kind.angle - from
             // Interpolated back from the target, so the rotation ends exactly on it, as Apple's does.
-            node.zRotation = kind.angle - delta * (1f - progress)
+            node.rotation = kind.angle - delta * (1f - progress)
         }
         is SKActionKind.Reach -> applyReach(state, kind, node, progress)
         is SKActionKind.RotateBy -> {
-            val from = state.captureOnce { node.zRotation }
-            node.zRotation = from + kind.delta * progress
+            val from = state.captureOnce { node.rotation }
+            node.rotation = from + kind.delta * progress
         }
         is SKActionKind.ResizeTo -> applyResize(state, node, progress) { from -> kind.size - from }
         is SKActionKind.ResizeToAxis ->
@@ -313,6 +295,20 @@ private fun applyChangeVolume(
     val audio = node as? SKAudioNode ?: return
     val from = state.captureOnce { audio.volume }
     audio.volume = from + (kind.volume - from) * progress
+}
+
+/** Moves the audio node's value to [SKActionKind.AudioValue.value], or by it, as [progress] advances. */
+private fun applyAudioValue(
+    state: SKActionState,
+    kind: SKActionKind.AudioValue,
+    node: SKNode,
+    progress: Float,
+) {
+    val audio = node as? SKAudioNode ?: return
+    val property = kind.property.property
+    val from = state.captureOnce { property.get(audio) }
+    val target = if (kind.relative) from + kind.value else kind.value
+    property.set(audio, from + (target - from) * progress)
 }
 
 private fun applyChangePlaybackRate(
@@ -354,7 +350,7 @@ private fun applySetTexture(
     node: SKNode,
 ) {
     val sprite = node as? SKSpriteNode ?: return
-    sprite.texture = kind.texture
+    if (kind.normal) sprite.normalTexture = kind.texture else sprite.texture = kind.texture
     if (kind.resize) sprite.size = kind.texture.size()
 }
 
@@ -405,7 +401,7 @@ private fun applyFollow(
     if (kind.orientToPath) {
         val dx = if (kind.reversedDirection) -tangent[0] else tangent[0]
         val dy = if (kind.reversedDirection) -tangent[1] else tangent[1]
-        if (dx != 0f || dy != 0f) node.zRotation = atan2(dy, dx)
+        if (dx != 0f || dy != 0f) node.rotation = atan2(dy, dx)
     }
 }
 
@@ -447,14 +443,14 @@ private fun applyAnimate(
 ) {
     val sprite = node as? SKSpriteNode ?: return
     if (kind.textures.isEmpty()) return
-    val originalTexture = state.captureOnce { sprite.texture }
+    val originalTexture = state.captureOnce { if (kind.normal) sprite.normalTexture else sprite.texture }
     val texture =
         if (kind.restore && elapsed >= kind.timePerFrame * kind.textures.size) {
             originalTexture
         } else {
             kind.textures[animationFrameIndex(elapsed, kind.timePerFrame, kind.textures.size)]
         }
-    sprite.texture = texture
+    if (kind.normal) sprite.normalTexture = texture else sprite.texture = texture
     if (kind.resize && texture != null) sprite.size = texture.size()
 }
 
@@ -514,7 +510,7 @@ private fun applyReach(
     val plan =
         state.captureOnce {
             val joints = reachJoints(node, kind.rootNode)
-            val from = FloatArray(joints.size) { joints[it].zRotation }
+            val from = FloatArray(joints.size) { joints[it].rotation }
             if (joints.isEmpty()) {
                 SKReachPlan(joints, from, from)
             } else {
@@ -523,7 +519,7 @@ private fun applyReach(
             }
         }
     for (i in plan.joints.indices) {
-        plan.joints[i].zRotation =
+        plan.joints[i].rotation =
             if (progress >= 1f) plan.to[i] else plan.from[i] + (plan.to[i] - plan.from[i]) * progress
     }
 }
