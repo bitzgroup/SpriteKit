@@ -29,13 +29,15 @@ scenes, placed by a projective transform for the perspective ones),
 Phase 12 (audio: `SKAudioNode` — one persistent `android.media.MediaPlayer` per node, addressed
 by Apple-style `fileNamed:` (a plain file name resolves against the host app's `assets/`,
 Android's main-bundle equivalent; absolute paths/URLs pass through), driven by
-`play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate` `SKAction`s reusing the existing
-frame-stepped action machinery; `SKAction.playSoundFileNamed` is a fire-and-forget `MediaPlayer`
-clip special-cased in the action executor since its real duration isn't known ahead of time; real
-playback is isolated behind an `SKAudioPlaybackHandle`/`SKAudioPlaybackFactory` seam so
-`SKAudioNode` itself stays pure/unit-testable), Phase 13 (shaders: `SKShader`/`SKUniform` on
-`SKSpriteNode` only — `SKShader.source` is a complete GLSL ES fragment shader compiled in place of
-the renderer's default one, rather than Apple's unspecified shader-modifier snippet system;
+`play`/`pause`/`stop`/`changeVolume`/`changePlaybackRate`/`stereoPan`/`changeReverb` `SKAction`s
+reusing the existing frame-stepped action machinery, and played through each scene's
+`SKScene.audioEngine`, which `SKView` runs only while the scene is presented and not paused;
+`SKAction.playSoundFileNamed` plays fire-and-forget clips through a shared `SoundPool` and lasts
+the clip's length, read from its metadata; real playback is isolated behind an
+`SKAudioPlaybackHandle`/`SKAudioPlaybackFactory` seam so `SKAudioNode` itself stays
+pure/unit-testable), Phase 13 (shaders: `SKShader`/`SKUniform` on `SKSpriteNode` only —
+`SKShader.source` is a complete GLSL ES fragment shader compiled in place of the renderer's
+default one, rather than Apple's unspecified shader-modifier snippet system;
 `SKUniform` is a Kotlin sealed-value shape covering `float`/`vector_float2`/`texture`; every
 batched run of render commands now also shares a shader identity, resolved to a lazily-(re)compiled
 `SKProgramBinding` the same way `SKTexture` lazily re-uploads; a shader that fails to compile falls

@@ -29,7 +29,7 @@ public class SKAudioEngine internal constructor(
         if (isRunning) return
         isRunning = true
         syncMembers()
-        for (node in members) node.engineStarted()
+        for (node in members) node.engineStarted(this)
     }
 
     /** Pauses the engine, silencing every audio node in the scene until it [start]s again. */
@@ -37,7 +37,7 @@ public class SKAudioEngine internal constructor(
         if (!isRunning) return
         isRunning = false
         syncMembers()
-        for (node in members) node.engineStopped()
+        for (node in members) node.engineStopped(this)
     }
 
     /**
@@ -47,7 +47,7 @@ public class SKAudioEngine internal constructor(
      */
     internal fun syncMembers() {
         val current = audioNodesIn(scene)
-        for (node in members - current) node.leftEngine()
+        for (node in members - current) node.leftEngine(this)
         for (node in current - members) node.joinedEngine(this)
         members = current
     }

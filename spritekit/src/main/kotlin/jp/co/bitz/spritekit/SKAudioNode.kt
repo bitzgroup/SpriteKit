@@ -138,27 +138,40 @@ public class SKAudioNode(
         handle?.stop()
     }
 
-    /** This node is now in the scene [engine] plays. */
+    /**
+     * This node is now in the scene [engine] plays. Coming straight from another scene, it stops
+     * there and gets its autoplay again here.
+     */
     internal fun joinedEngine(engine: SKAudioEngine) {
+        val previous = this.engine
         this.engine = engine
+        if (previous != null && previous !== engine) {
+            hasAutoStarted = false
+            stop()
+        }
     }
 
-    /** This node has left its scene: it stops, and gets its autoplay again if it comes back. */
-    internal fun leftEngine() {
-        engine = null
+    /**
+     * This node has left the scene [engine] plays: it stops, and gets its autoplay again if it
+     * comes back. Ignored if it has already joined another scene.
+     */
+    internal fun leftEngine(engine: SKAudioEngine) {
+        if (this.engine !== engine) return
+        this.engine = null
         hasAutoStarted = false
         stop()
     }
 
-    /** Its scene's engine has stopped: silence this node until it starts again. */
-    internal fun engineStopped() {
+    /** The scene's [engine] has stopped: silence this node until it starts again. */
+    internal fun engineStopped(engine: SKAudioEngine) {
+        if (this.engine !== engine) return
         resumesWithEngine = handle?.isPlaying == true
         handle?.pause()
     }
 
-    /** Its scene's engine has started again. */
-    internal fun engineStarted() {
-        if (!resumesWithEngine) return
+    /** The scene's [engine] has started again. */
+    internal fun engineStarted(engine: SKAudioEngine) {
+        if (this.engine !== engine || !resumesWithEngine) return
         resumesWithEngine = false
         handle?.play()
     }

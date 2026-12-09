@@ -407,6 +407,29 @@ class SKAudioNodeTest {
     }
 
     @Test
+    fun `a node moved straight to another scene plays there, and the old scene leaves it alone`() {
+        val first = runningScene(Vector2(100f, 100f))
+        val second = runningScene(Vector2(100f, 100f))
+        val audio = SKAudioNode("tone.caf")
+        first.addChild(audio)
+        stepAudioNodes(first)
+
+        audio.removeFromParent()
+        second.addChild(audio)
+        stepAudioNodes(second)
+        assertTrue(audio.isPlaying)
+        assertEquals(1, handles.single().stopCount)
+
+        stepAudioNodes(first)
+        first.audioEngine.pause()
+        first.audioEngine.start()
+        assertTrue(audio.isPlaying)
+        assertEquals(1, handles.single().stopCount)
+        second.audioEngine.pause()
+        assertFalse(audio.isPlaying)
+    }
+
+    @Test
     fun `stereoPan and changeReverb move their values, clamped, and by actions add to them`() {
         val audio = SKAudioNode("tone.caf")
         assertEquals(0f, audio.stereoPan)
