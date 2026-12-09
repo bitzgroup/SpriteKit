@@ -65,6 +65,8 @@ public class SKAudioNode(
      * [SKAction.stereoPanTo]/[SKAction.stereoPanBy] change. Defaults to `0`. As on Apple (verified
      * on iOS/tvOS simulators), whose audio nodes play through a 3D environment mixer that ignores
      * it, it changes nothing that's heard.
+     *
+     * @since 0.6.0
      */
     public var stereoPan: Float = 0f
         set(value) {
@@ -76,6 +78,8 @@ public class SKAudioNode(
      * [SKAction.changeReverbTo]/[SKAction.changeReverbBy] change. Defaults to `0`. As on Apple
      * (verified on iOS/tvOS simulators), whose scene audio has its reverb off, it changes nothing
      * that's heard.
+     *
+     * @since 0.6.0
      */
     public var reverbBlend: Float = 0f
         set(value) {
